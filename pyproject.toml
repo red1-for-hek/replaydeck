@@ -1,0 +1,81 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "replaydeck"
+dynamic = ["version"]
+description = "Record LLM and agent runs into plain JSONL files, replay them offline, and diff where behavior diverged."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "red1-for-hek" }]
+keywords = ["llm", "agents", "testing", "record-replay", "regression-testing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = ["httpx>=0.27", "pydantic>=2.9,<3"]
+
+[project.urls]
+Homepage = "https://github.com/red1-for-hek/replaydeck"
+Documentation = "https://github.com/red1-for-hek/replaydeck/tree/main/docs"
+Issues = "https://github.com/red1-for-hek/replaydeck/issues"
+Changelog = "https://github.com/red1-for-hek/replaydeck/blob/main/CHANGELOG.md"
+
+[project.scripts]
+replaydeck = "replaydeck.cli:main"
+
+[project.entry-points.pytest11]
+replaydeck = "replaydeck.pytest_plugin"
+
+[dependency-groups]
+dev = [
+    "coverage>=7",
+    "hypothesis>=6.100",
+    "mypy>=1.13",
+    "ollama>=0.4",
+    "openai>=1.60",
+    "pytest>=8",
+    "ruff>=0.8",
+]
+docs = ["mkdocs-material>=9.5"]
+notebook = ["ipykernel>=6", "nbclient>=0.10", "nbformat>=5"]
+
+[tool.hatch.version]
+path = "src/replaydeck/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "examples", "README.md", "CHANGELOG.md", "LICENSE"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "S", "C90", "PT", "RET"]
+ignore = ["RET505"]
+
+[tool.ruff.lint.per-file-ignores]
+# PT012, SIM117: a session around several calls is exactly what these tests check.
+"tests/**" = ["PT012", "S101", "S105", "S106", "SIM117"]
+"examples/**" = ["S101"]
+# E402: the notebook has to find the example folder before importing it.
+"benchmarks/**" = ["S101", "E402", "E501"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "examples"]
+addopts = "--strict-markers --strict-config"
+filterwarnings = ["error"]

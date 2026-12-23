@@ -1,0 +1,31 @@
+name: Docs
+
+# Does nothing until GitHub Pages is turned on: Settings > Pages > Source: GitHub Actions.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "mkdocs.yml", ".github/workflows/docs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --locked --only-group docs mkdocs build
+      - uses: actions/upload-pages-artifact@v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5.0.1

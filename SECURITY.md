@@ -1,0 +1,24 @@
+# Security
+
+## Report a problem
+
+Please do not describe a vulnerability in a public issue. Use **Report a vulnerability** in the repository's
+[Security tab](https://github.com/red1-for-hek/replaydeck/security). If that button is missing, open an issue
+that says only that you need a private contact, without any details.
+
+A secret that is written to disk in spite of the built-in rules is a security problem. Please report it with a
+made-up secret of the same format, never a real one.
+
+Only the latest version receives fixes.
+
+## What to know before you publish recordings
+
+- **Recordings contain your prompts, tool results and model answers as readable text.** Redaction works on
+  patterns. It lowers the risk but cannot recognise every secret or all personal data. Read each run before
+  you commit it to a public repository.
+- **If a real secret was committed, revoke it.** Deleting the file does not remove it from git history.
+- **Hashes are not signatures.** They detect accidents and casual edits. Someone who edits a run can also
+  recompute its hashes.
+- **`replaydeck record` and `replaydeck replay` run your program** with your permissions. Replay is not a
+  sandbox: functions without `@replaydeck.tool` run normally.
+- **`--live-tools` runs tools using recorded model answers.** Never use it with a run you do not trust.
