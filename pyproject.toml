@@ -57,7 +57,8 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "S", "C90", "PT", "RET"]
 ignore = ["RET505"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
+# PT012, SIM117: a session around several calls is exactly what these tests check.
+"tests/**" = ["PT012", "S101", "S105", "S106", "SIM117"]
 "examples/**" = ["S101"]
 "benchmarks/**" = ["S101", "E501"]
 

@@ -124,6 +124,11 @@ class Redactor:
         rules = [[rule.name, rule.pattern.pattern, rule.pattern.flags] for rule in self.rules]
         return content_hash({"rules": rules, "fields": list(SENSITIVE_FIELDS)})
 
+    @property
+    def known_secret_count(self) -> int:
+        """Grows when a new secret is learned, which means older text must be checked again."""
+        return len(self._known)
+
     def add_known_secret(self, value: str) -> None:
         """Also remove this exact value wherever it appears."""
         if len(value) >= _MINIMUM_KNOWN_SECRET:

@@ -48,3 +48,14 @@ def make_run():
         return Run(manifest=manifest, calls=calls)
 
     return build
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    """Make any attempt to open a connection fail the test."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("replay tried to use the network")
+
+    monkeypatch.setattr("socket.socket.connect", refuse)
+    monkeypatch.setattr("socket.getaddrinfo", refuse)

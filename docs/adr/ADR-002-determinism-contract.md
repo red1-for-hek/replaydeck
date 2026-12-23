@@ -63,6 +63,9 @@ Replay returns the recorded result and **does not run the tool**. If the tool ra
 raised again: built-in types such as `ValueError` keep their type, and others become
 `RecordedToolError`. Custom classes are not imported from a data file, for safety.
 
+Everything a tool does, including model calls and other tools it uses, belongs to that tool's own
+record. None of it is recorded separately, because none of it happens on replay.
+
 `--live-tools` runs tools for real while model answers stay recorded. **This is unsafe:** it can send
 email, charge cards or delete data again. It is off by default and prints a warning. If a live result
 differs from the recorded one, that is drift.
@@ -87,6 +90,9 @@ The SDK's own waiting time between attempts still happens.
    - **origin:** the input was the same, apart from the model name and sampling settings, but the
      output differs. Behaviour changed here.
    - **inherited:** the input was already different, so this may only be a consequence.
+   - **unmatched:** only one run made this call, so there is no input to compare.
+
+   Tool-call ids are random in every run, so they are ignored in this comparison.
 4. Report the first divergence first, as readable text or JSON.
 
 "Origin" says where the recordings part, not why. Models are random, so two recordings of the *same*
