@@ -36,6 +36,8 @@ These ideas were on our original "wedge" list. They are **not** unique to us.
 - **Trying another model.** OrcaReplay can fork a coding-agent run at a chosen step,
   restore the workspace, and compare several models. This is deeper than our
   planned model comparison.
+- **Finding the first divergence.** agent-flight-recorder aligns two tool paths and reports
+  the first step where they differ.
 - **A pytest plugin.** AgentTape has one.
 - **CI gates and a GitHub Action.** Tracely and promptfoo have both. promptfoo also
   emits SARIF from its code scanner and uses canary values in red-team checks.
@@ -43,10 +45,10 @@ These ideas were on our original "wedge" list. They are **not** unique to us.
 
 ## What replaydeck concentrates on
 
-1. **Explaining the first divergence.** The diff separates a step where *the same
-   input produced a different output* from a step that differs only because
-   something earlier had already changed. We did not find this distinction in the
-   diffs of the tools above. It is the headline feature.
+1. **Separating a divergence from its consequences.** The diff marks a step as *origin* when
+   the same input produced a different output, and as *inherited* when its input had already
+   changed. We read the comparison code of AgentTape, FlightBox, agent-flight-recorder and
+   OrcaReplay on the date above and did not find this distinction. It is the headline feature.
 2. **Strict, ordered replay that cannot be missed.** Every live request is compared
    with the recorded one, in order. A mismatch is raised again when the session ends,
    so an agent's own `try/except` cannot hide it. For contrast, FlightBox's replayer
