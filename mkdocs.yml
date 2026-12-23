@@ -1,0 +1,19 @@
+site_name: replaydeck
+site_description: Record LLM and agent runs, replay them offline, and find where behavior diverged.
+site_url: https://red1-for-hek.github.io/replaydeck/
+repo_url: https://github.com/red1-for-hek/replaydeck
+strict: true
+theme:
+  name: material
+  font: false # no requests to Google Fonts
+  features: [content.code.copy, navigation.sections]
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Guide: guide.md
+  - Determinism contract: adr/ADR-002-determinism-contract.md
+  - Run format: adr/ADR-001-run-format.md
+  - Comparison: POSITIONING.md
+  - Roadmap: roadmap.md

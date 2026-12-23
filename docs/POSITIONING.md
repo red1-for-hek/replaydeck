@@ -16,7 +16,7 @@ different field, so the name is usable, but search results will be shared.
 
 | Project | Scope | Storage | Infrastructure | License |
 |---|---|---|---|---|
-| **replaydeck** (v0.1 in development) | Python library and CLI: record, replay, diff | JSONL and a JSON manifest, meant to be committed | None | Apache-2.0 |
+| **replaydeck** (v0.1, alpha) | Python library and CLI: record, replay, diff | JSONL and a JSON manifest, meant to be committed | None | Apache-2.0 |
 | [AgentTape](https://github.com/MITHRAN-BALACHANDER/AgentTape) (PyPI `agenttape` 0.1.8) | Python record/replay of LLM, tool and HTTP calls; pytest plugin; diff; HTML viewer | YAML cassettes, meant to be committed | None | MIT |
 | [FlightBox](https://github.com/he-yufeng/FlightBox) (PyPI `flightbox`) | Python record, replay, diff and evidence reports for OpenAI, Anthropic and LiteLLM | SQLite file; JSONL export | None | MIT |
 | [agent-flight-recorder](https://github.com/ondraulehla/agent-flight-recorder) (PyPI `flightrec` 0.1.0) | Runs Claude Code tasks N times; reports pass rate, flakiness and cost; diffs tool paths | JSONL traces | E2B sandbox account and a Claude subscription | MIT |

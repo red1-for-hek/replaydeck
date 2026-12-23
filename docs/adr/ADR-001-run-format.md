@@ -93,4 +93,4 @@ is planned for v0.3.
 - Models are sent the whole conversation at every step, so file size grows roughly with the
   square of the conversation length. That is fine for test-sized runs, not for production logging.
 - Prompts and outputs are committed as readable text. Redaction reduces the risk but cannot
-  guarantee that a run is safe to publish (see `SECURITY.md`, added with the code).
+  guarantee that a run is safe to publish (see `SECURITY.md`).
