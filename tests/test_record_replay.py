@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import gzip
 import json
+import socket
 import threading
 
 import httpx
@@ -434,3 +435,12 @@ def test_the_ollama_client(no_network, stream):
 def test_clients_that_would_bypass_recording_are_refused():
     with pytest.raises(TypeError, match="bypass recording"):
         replaydeck.http_client(mounts={"http://": httpx.HTTPTransport()})
+
+
+def test_the_network_guard_used_by_these_tests_really_blocks(no_network):
+    """Otherwise the offline tests could pass without proving anything."""
+    left, right = socket.socketpair()
+    left.close()
+    right.close()
+    with socket.socket() as connection, pytest.raises(AssertionError, match="network"):
+        connection.connect(("127.0.0.1", 9))

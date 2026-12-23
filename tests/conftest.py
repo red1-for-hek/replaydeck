@@ -1,3 +1,5 @@
+import socket
+
 import pytest
 
 from replaydeck.hashing import outcome_hash, request_hash, run_hash
@@ -52,10 +54,21 @@ def make_run():
 
 @pytest.fixture
 def no_network(monkeypatch):
-    """Make any attempt to open a connection fail the test."""
+    """Make any attempt to open a connection fail the test.
+
+    On Windows asyncio builds its internal wake-up channel from two connected local sockets, so
+    connections made by ``socket.socketpair`` itself are allowed.
+    """
+    connect, socketpair = socket.socket.connect, socket.socketpair
 
     def refuse(*_args, **_kwargs):
         raise AssertionError("replay tried to use the network")
 
+    def make_pair(*args, **kwargs):
+        with monkeypatch.context() as allowed:
+            allowed.setattr("socket.socket.connect", connect)
+            return socketpair(*args, **kwargs)
+
+    monkeypatch.setattr("socket.socketpair", make_pair)
     monkeypatch.setattr("socket.socket.connect", refuse)
     monkeypatch.setattr("socket.getaddrinfo", refuse)
