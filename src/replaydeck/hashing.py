@@ -40,9 +40,9 @@ def request_hash(name: str, request: dict[str, Any]) -> str:
 
 def outcome_hash(outcome: Outcome) -> str:
     """Identity of what a call produced."""
-    return content_hash(outcome.model_dump(mode="json"))
+    return content_hash(outcome.model_dump())
 
 
 def run_hash(calls: Iterable[CallRecord]) -> str:
     """Identity of a whole run: every field of every call, in order."""
-    return content_hash([call.model_dump(mode="json") for call in calls])
+    return content_hash([call.model_dump() for call in calls])

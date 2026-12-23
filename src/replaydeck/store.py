@@ -107,11 +107,11 @@ def verify(run: Run) -> None:
 def _write_calls(path: Path, calls: list[CallRecord]) -> None:
     with path.open("w", encoding="utf-8", newline="\n") as file:
         for call in calls:
-            file.write(to_json(call.model_dump(mode="json")) + "\n")
+            file.write(to_json(call.model_dump()) + "\n")
 
 
 def _write_manifest(path: Path, manifest: RunManifest) -> None:
-    text = json.dumps(manifest.model_dump(mode="json"), ensure_ascii=False, indent=2)
+    text = json.dumps(manifest.model_dump(), ensure_ascii=False, indent=2)
     path.write_text(text + "\n", encoding="utf-8", newline="\n")
 
 
