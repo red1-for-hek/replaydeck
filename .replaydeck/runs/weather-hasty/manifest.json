@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "run": "weather-hasty",
+  "created_at": "2026-12-23T11:47:48.297Z",
+  "replaydeck_version": "0.1.0",
+  "models": [
+    "scripted-hasty"
+  ],
+  "call_count": 3,
+  "usage": {
+    "input_tokens": 155,
+    "output_tokens": 59
+  },
+  "redactions": {},
+  "redaction_fingerprint": "sha256:2f7b12a4cb1bba9d4153f11340e22c28e60ecc696771ff372e59a6cea3502dde",
+  "metadata": {},
+  "content_hash": "sha256:db9d8654d5ceb9927b03700b21e03e6997112bf5d5ed85541d26ec28bc4bbad3"
+}

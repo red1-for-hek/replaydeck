@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "run": "weather-careful",
+  "created_at": "2026-12-23T11:47:47.419Z",
+  "replaydeck_version": "0.1.0",
+  "models": [
+    "scripted-careful"
+  ],
+  "call_count": 5,
+  "usage": {
+    "input_tokens": 344,
+    "output_tokens": 116
+  },
+  "redactions": {},
+  "redaction_fingerprint": "sha256:2f7b12a4cb1bba9d4153f11340e22c28e60ecc696771ff372e59a6cea3502dde",
+  "metadata": {},
+  "content_hash": "sha256:60df5f2f2727fcdf021fc20f8c1878ed23f65429c1c2533480520d5b39494cc8"
+}
