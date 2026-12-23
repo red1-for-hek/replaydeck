@@ -6,7 +6,7 @@ __pycache__/
 !.env.example
 dist/
 build/
-site/
+/site/
 .coverage
 .hypothesis/
 .ipynb_checkpoints/

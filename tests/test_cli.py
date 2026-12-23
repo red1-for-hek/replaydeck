@@ -115,8 +115,9 @@ def test_a_successful_sys_exit_is_saved(isolated_project):
     assert main(["record", "base", "agent.py"]) == 0
 
 
-def test_a_module_can_be_run(agent, capsys):
-    assert main(["record", "base", "-m", "agent", "Khulna"]) == 0
+def test_a_module_can_be_run(isolated_project, capsys):
+    (isolated_project / "agent_module.py").write_text(AGENT)
+    assert main(["record", "base", "-m", "agent_module", "Khulna"]) == 0
     assert "Khulna is sunny" in capsys.readouterr().out
 
 

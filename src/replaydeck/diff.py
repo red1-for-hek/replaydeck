@@ -157,7 +157,7 @@ def _unmatched(a: CallRecord | None, b: CallRecord | None) -> StepDiff:
     call = a or b
     if call is None:
         raise ValueError("a step needs at least one call")
-    shown = excerpt(call.request.get("arguments", {}), MISSING)[0] if call.kind == "tool" else ""
+    shown = excerpt(_what_it_did(call), MISSING)[0]
     change = (
         Change(category="removed", a=shown, b="(not called)")
         if a
@@ -171,6 +171,15 @@ def _unmatched(a: CallRecord | None, b: CallRecord | None) -> StepDiff:
         cause="unmatched",
         changes=[change],
     )
+
+
+def _what_it_did(call: CallRecord) -> Any:
+    """The most useful short description of a call that has nothing to be compared with."""
+    if call.kind == "tool":
+        return call.request.get("arguments")
+    if call.summary is None:
+        return call.outcome.model_dump()
+    return [tool.name for tool in call.summary.tool_calls] or call.summary.text
 
 
 def _changes(a: CallRecord, b: CallRecord) -> Iterator[Change]:

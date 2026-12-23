@@ -63,3 +63,27 @@ def test_wrong_marker_arguments_are_explained(project):
 def test_unmarked_tests_are_unaffected(pytester):
     pytester.makepyfile("def test_plain(): pass")
     pytester.runpytest_subprocess("--strict-markers").assert_outcomes(passed=1)
+
+
+def test_async_tests_work_with_an_async_plugin(pytester):
+    code = """
+import pytest
+import replaydeck
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+@replaydeck.tool
+async def number():
+    return {value}
+
+@pytest.mark.anyio
+@pytest.mark.replaydeck("numbers")
+async def test_number():
+    assert await number() == 1
+"""
+    pytester.makepyfile(code.format(value=1))
+    pytester.runpytest_subprocess("--tape-update").assert_outcomes(passed=1)
+    pytester.makepyfile(code.format(value=2))
+    pytester.runpytest_subprocess().assert_outcomes(passed=1)

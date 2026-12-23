@@ -91,6 +91,8 @@ def test_a_skipped_tool_is_traced_to_the_model_call_that_skipped_it():
     assert diff.steps[0].changes[0].category == "tool_sequence"
     assert causes(diff) == ["origin", "unmatched", "unmatched", None, "inherited"]
     assert diff.steps[1].changes[0].category == "removed"
+    assert diff.steps[1].changes[0].a == '{"city":"Dhaka"}'
+    assert diff.steps[2].changes[0].a == '["forecast"]'
     assert diff_runs(b, a).steps[1].changes[0].category == "added"
 
 
