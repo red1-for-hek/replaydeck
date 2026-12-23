@@ -1,6 +1,6 @@
 # ADR-001: Run format
 
-- Status: **Proposed** (waiting for maintainer approval)
+- Status: **Accepted** on 2026-12-23
 - Date: 2026-12-23
 
 ## Context
@@ -69,8 +69,9 @@ run can also recompute its hashes. Git history and code review are the protectio
 ### Safe writes
 
 - Everything passes through redaction before the storage layer sees it.
-- Recording happens in a temporary folder, which is moved into place on success. A failed
-  re-recording therefore never damages the existing baseline.
+- Calls are kept in memory while recording. When the session ends successfully, the run is written
+  to a temporary folder and moved into place. A failed re-recording therefore never damages the
+  existing baseline, and a program that crashes leaves no run behind.
 - An existing run is not overwritten unless that is requested explicitly.
 
 ### Versions

@@ -1,6 +1,6 @@
 # ADR-002: Determinism contract
 
-- Status: **Proposed** (waiting for maintainer approval)
+- Status: **Accepted** on 2026-12-23
 - Date: 2026-12-23
 
 ## The promise, in one paragraph
