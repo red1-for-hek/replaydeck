@@ -8,7 +8,7 @@ from replaydeck.errors import DriftError, RecordingError, ReplaydeckError
 from replaydeck.schema import ToolOutcome
 from replaydeck.store import RunStore
 from tests import scripted_agent
-from tests.fake_api import completion
+from tests.fake_api import FakeServer, chunk, completion, sse_response
 from tests.scripted_agent import ask, run_agent
 
 
@@ -177,3 +177,42 @@ def test_the_stubs_command_explains_mistakes(base, capsys, options, message):
     assert main(["stubs", "base", *options]) == 2
     assert message in capsys.readouterr().err
     assert RunStore().names() == ["base"]
+
+
+def test_a_streamed_answer_can_be_forked(base):
+    """The copied part is served as a stream, and the live part is recorded as one."""
+
+    def ask(*responses):
+        server = FakeServer(*responses)
+        with replaydeck.http_client(transport=server) as client:
+            texts = []
+            for number in range(2):
+                body = {"model": "m", "stream": True, "messages": [{"role": "user", "n": number}]}
+                with client.stream("POST", "http://m.test/chat/completions", json=body) as reply:
+                    texts.append(reply.read().decode().replace(" ", ""))  # JSON is compacted
+        return texts, len(server.requests)
+
+    first, second = [chunk("one"), chunk("", "stop")], [chunk("two"), chunk("", "stop")]
+    with replaydeck.record("streamed"):
+        recorded, _ = ask(sse_response(first), sse_response(first))
+    with replaydeck.fork("streamed", "streamed-fork", at=1):
+        forked, requests = ask(sse_response(second))
+    assert forked[0] == recorded[0]
+    assert "two" in forked[1]
+    assert requests == 1
+    with replaydeck.replay("streamed-fork"):
+        assert ask() == (forked, 0)
+
+
+def test_the_fork_command(base, isolated_project, capsys):
+    (isolated_project / "agent.py").write_text(
+        "from tests.fake_api import completion\n"
+        "from tests.scripted_agent import run_agent\n"
+        "print(run_agent(completion('No')))\n"
+    )
+    assert main(["fork", "--at", "2", "--meta", "try=1", "base", "other", "agent.py"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "('No', 1)\n"
+    assert "forked 'base' into 'other' (3 call(s))" in captured.err
+    assert main(["fork", "base", "again", "agent.py"]) == 2
+    assert "say at which call" in capsys.readouterr().err

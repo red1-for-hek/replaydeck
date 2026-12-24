@@ -1,7 +1,6 @@
 """Move runs between projects as one ``.tape`` file. See ADR-003."""
 
 import re
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -48,10 +47,7 @@ def import_runs(store: RunStore, source: Path, *, overwrite: bool = False) -> li
             if store.exists(name) and not overwrite:
                 raise RunExistsError(f"run {name!r} already exists in {store.root}")
         for name in names:
-            target = store.path(name)
-            if target.exists():
-                shutil.rmtree(target)
-            shutil.copytree(incoming.path(name), target)
+            store.adopt(incoming.path(name), name)
         return names
 
 

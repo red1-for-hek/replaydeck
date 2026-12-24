@@ -129,6 +129,7 @@ class Forker(Recorder):
         with self._lock:
             if self._failure:
                 raise self._failure
+            self._remove_new_secrets()
             request = self.redactor.value(request)
             if self._started < self._at:
                 recorded = self._source.calls[self._started]

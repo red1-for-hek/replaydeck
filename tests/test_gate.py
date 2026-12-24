@@ -84,19 +84,25 @@ def test_new_runs_are_listed_and_deleted_runs_fail(project, isolated_project):
     assert report.deleted == ["other"]
 
 
-def test_a_partial_recording_does_not_pass(project):
+@pytest.mark.parametrize("kept", [2, 3])
+def test_a_partial_recording_does_not_pass(project, kept):
+    """Not even when it stopped after the last call, where no difference can be seen."""
     record("base", ask("Dhaka"), completion("Yes"))
     store = RunStore()
     run = store.load("base")
     folder = store.path("base")
     lines = (folder / "calls.jsonl").read_text("utf-8").splitlines(keepends=True)
-    (folder / "calls.jsonl").write_text("".join(lines[:2]), "utf-8", newline="\n")
-    data = run.manifest.model_dump() | {"status": "partial", "call_count": 2, "content_hash": None}
+    (folder / "calls.jsonl").write_text("".join(lines[:kept]), "utf-8", newline="\n")
+    data = run.manifest.model_dump() | {
+        "status": "partial",
+        "call_count": kept,
+        "content_hash": None,
+    }
     manifest = RunManifest.model_validate(data)
     (folder / "manifest.json").write_text(manifest.model_dump_json(), "utf-8")
     report = gate_against("HEAD", store.root, Budget())
     assert not report.passed
-    assert report.comparisons[0].counts["truncated"] == 1
+    assert report.comparisons[0].counts["truncated"] == 3 - kept
 
 
 def test_token_and_cost_limits(project, isolated_project, capsys):

@@ -93,6 +93,8 @@ def compare(name: str, a: Run, b: Run, budget: Budget, prices: PriceList | None)
         for cause in _COUNTED
         if (limit := getattr(limits, f"max_{cause}")) is not None and counts[cause] > limit
     ]
+    if b.partial and not counts["truncated"] and limits.max_truncated is not None:
+        problems.append("the new recording is partial")
     problems += _token_problems(diff, limits) + _cost_problems(diff, limits)
     return Comparison(run=name, counts=counts, problems=problems, diff=diff)
 

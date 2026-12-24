@@ -86,6 +86,14 @@ class RunStore:
             _replace_folder(new, target, backup=workspace / "old")
         return target
 
+    def adopt(self, folder: Path, name: str) -> None:
+        """Copy a run's folder into the store unchanged, replacing a run with the same name."""
+        target = self.path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self._workspace() as workspace:
+            shutil.copytree(folder, workspace / "new")
+            _replace_folder(workspace / "new", target, backup=workspace / "old")
+
     def load(self, name: str) -> Run:
         """Read a run and check every hash. Raises ``IntegrityError`` if anything was changed."""
         folder = self.path(name)
