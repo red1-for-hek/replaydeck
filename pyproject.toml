@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "red1-for-hek" }]
-keywords = ["llm", "agents", "testing", "record-replay", "regression-testing"]
+keywords = ["llm", "agents", "mcp", "prompt-injection", "testing", "record-replay", "regression-testing"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: Pytest",
@@ -43,6 +43,8 @@ dev = [
     "coverage>=7",
     "httpx2>=2",
     "hypothesis>=6.100",
+    "langchain-openai>=1",
+    "mcp>=2",
     "mypy>=1.13",
     "ollama>=0.4",
     "openai>=1.60",
