@@ -33,8 +33,8 @@ silently make a live call during replay. Only one session can be open at a time.
 - Secrets and email addresses are replaced with labels such as `[REDACTED:openai-key]` before hashing
   and writing. A secret split across stream fragments is also caught.
 - Your program receives the original, unredacted response while recording.
-- Unsupported endpoints raise an error, so a run is never silently incomplete. v0.1 supports
-  OpenAI-style `/chat/completions` and Ollama `/api/chat`.
+- Unsupported endpoints raise an error, so a run is never silently incomplete. v0.2 supports
+  OpenAI-style `/chat/completions` and `/responses`, Anthropic `/v1/messages` and Ollama `/api/chat`.
 - Tool arguments and results must be plain JSON data. A tuple, for example, would come back as a list,
   so it is rejected during recording instead of behaving differently on replay.
 
@@ -160,14 +160,14 @@ The SDK's own waiting time between attempts still happens.
 "Origin" says where the recordings part, not why. Models are random, so two recordings of the *same*
 model can differ too. One pair of runs is not proof that a model is better or worse.
 
-Estimated cost arrives in v0.2 with a price file that you provide. Built-in prices would go stale.
+Estimated cost is shown only with a price file that you provide. Built-in prices would go stale.
 
 ## Counterfactuals (v0.2)
 
-You will be able to copy a run, change one recorded tool result, and replay the copy. The copy
-records its source and what changed. This is a **simulation**. Recorded model answers were given to
-the old result, so strict replay is expected to report drift at the next model call. Seeing how a
-model reacts requires a live call from that point.
+You can copy a run, change one recorded tool result, and replay the copy. The copy records its source and what
+changed. This is a **simulation**. Recorded model answers were given to the old result, so strict replay is
+expected to report drift at the next model call. Seeing how a model reacts requires a live call from that point:
+a *fork*. ADR-003 has the rules for both.
 
 ## Limits
 

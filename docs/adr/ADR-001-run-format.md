@@ -57,6 +57,7 @@ values), a fingerprint of the redaction rules, user metadata, and `content_hash`
 |---|---|
 | `status` | `complete`, or `partial` while recording and after a crash |
 | `stopped_by` | For a partial run: the error that ended it, if there was time to write it |
+| `derived_from` | For a simulation or a fork: its source, edits and starting point (see ADR-003) |
 
 While a run is being recorded only `call_count` is kept up to date. `content_hash` is `null` until the
 end. When a partial run is loaded, its totals are calculated from the calls that are there.
@@ -91,9 +92,14 @@ Any change that would make an old reader misread a file increases the number.
 | Version | Written by | Change |
 |---|---|---|
 | 1 | 0.1 | First version. Always a complete run. |
-| 2 | 0.2 | Adds `status` and `stopped_by`. `content_hash` can be `null` in a partial run. |
+| 2 | 0.2 | Adds `status`, `stopped_by` and `derived_from`. `content_hash` can be `null` in a partial run. |
 
 replaydeck 0.2 reads both and writes version 2. Version 1 files are not changed when they are read.
+
+**Migration policy.** Every release reads all earlier versions, so there is nothing to convert, and committed
+runs do not have to be recorded again. A run that is recorded again gets the current version. The example runs in
+this repository stay in version 1, so our tests notice if reading it ever breaks. If a version ever has to be
+dropped, the release before it will offer a converter and announce it in the changelog.
 
 ## Alternatives considered
 
