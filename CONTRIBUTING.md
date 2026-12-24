@@ -35,6 +35,14 @@ CI runs the same checks, on Linux, macOS and Windows. Tests need no network, API
 
 Use short commit messages such as `fix: keep stream order after a retry`.
 
+## The docs site
+
+The site is built with Material for MkDocs. Its maintainers state that it is in maintenance mode, with
+critical fixes and security updates until **May 5, 2027**
+([changelog](https://squidfunk.github.io/mkdocs-material/changelog/), read on 2026-12-23). They recommend
+[Zensical](https://zensical.org/docs/compatibility/mkdocs/migration/), which reads the same `mkdocs.yml`. The
+site needs a decision before that date. The docs are plain Markdown, so nothing is lost if it moves.
+
 ## Out of scope
 
 A web dashboard, a hosted service, a tracing backend, an agent framework, and prompt management. See
