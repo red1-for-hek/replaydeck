@@ -48,6 +48,17 @@ replaydeck inspect baseline
 git add .replaydeck
 ```
 
+### Example runs in this repository
+
+The runs in this repository's own `.replaydeck/` folder are **examples**. They were recorded from
+`examples/weather_agent` with scripted stand-ins, not real AI models, and contain no real user data. A
+[test](https://github.com/red1-for-hek/replaydeck/blob/main/tests/test_example_runs.py) checks them for secrets.
+
+| Run | What it shows |
+|---|---|
+| `weather-careful` | The agent checks the forecast and the alerts |
+| `weather-hasty` | The agent skips the alerts, so its answer misses the flooding |
+
 ## 3. Replay
 
 ```bash
