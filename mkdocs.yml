@@ -15,5 +15,6 @@ nav:
   - Guide: guide.md
   - Determinism contract: adr/ADR-002-determinism-contract.md
   - Run format: adr/ADR-001-run-format.md
+  - Experiments and gates: adr/ADR-003-experiments-and-gates.md
   - Comparison: POSITIONING.md
   - Roadmap: roadmap.md

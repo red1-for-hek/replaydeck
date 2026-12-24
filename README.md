@@ -28,9 +28,12 @@ step 3  tool get_alerts  [unmatched - only one run made this call]
 - **Offline replay.** Model answers and tool results come from the recording. Tools do not run.
 - **Strict by default.** A changed request is an error, even if your agent catches all exceptions.
 - **Secrets removed before writing.** Known key formats, emails and credentials are replaced with labels.
+- **Crash-safe.** If the program dies, the calls it finished are still there.
+- **Experiments and a CI gate.** Change a tool result, continue with another model, test for prompt injection,
+  and fail a pull request whose recorded behavior changed too much.
 
-> **Status: alpha (v0.1).** The file format can still change. It has been tested with the real `openai`
-> and `ollama` Python SDKs against simulated servers, not against every live service.
+> **Status: alpha (v0.2).** The file format can still change. It is tested with the real `openai`, `anthropic`,
+> `ollama`, `langchain-openai` and `mcp` Python packages against simulated servers, not against live services.
 
 ## Try it in five minutes
 
@@ -73,10 +76,10 @@ To use a real local model, start [Ollama](https://ollama.com) and pass its name,
 
 ## Use it in your project
 
-replaydeck is not on PyPI yet. Install it from GitHub (Python 3.12 or newer):
+You need Python 3.12 or newer.
 
 ```bash
-uv add "replaydeck @ git+https://github.com/red1-for-hek/replaydeck"
+uv add replaydeck    # or: pip install replaydeck
 ```
 
 Change two things in your agent:
@@ -92,8 +95,9 @@ client = OpenAI(http_client=replaydeck.http_client())  # 1. pass our HTTP client
 def search_orders(customer_id: str) -> list[dict]: ...
 ```
 
-Outside a recording or replay, both behave normally. For Ollama's own SDK use
-`ollama.Client(transport=replaydeck.transport())`.
+Outside a recording or replay, both behave normally. The
+[guide](https://github.com/red1-for-hek/replaydeck/blob/main/docs/guide.md#1-connect-your-agent) shows the same
+for Anthropic, Ollama, LangChain and MCP tools.
 
 Then record and replay from the command line as above, or in Python:
 
@@ -116,6 +120,35 @@ def test_agent_checks_the_order_first():
 `pytest` replays the run. `pytest --tape-update` runs it live and records it again. A failing test never
 replaces a recording.
 
+### As a gate on pull requests
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: red1-for-hek/replaydeck@v0.2.0
+```
+
+It compares the recorded runs in the pull request with those in the target branch, using only the files in git.
+No model is called and no key is needed.
+
+### Test for prompt injection
+
+This plants an instruction in the weather forecast. One scripted model obeys it and leaks the marker:
+
+```bash
+uv run replaydeck canary plant weather-careful trap --call 1
+uv run replaydeck fork trap trap-result examples/weather_agent/agent.py --model scripted-gullible
+uv run replaydeck canary check trap-result
+```
+
 ### Commands
 
 | Command | What it does |
@@ -124,6 +157,13 @@ replaces a recording.
 | `replaydeck replay RUN program.py ...` | Run it again with recorded answers; exit code 1 on drift |
 | `replaydeck diff A B [--json] [--exit-code]` | Show where two runs diverged |
 | `replaydeck inspect [RUN] [--json]` | List runs, or check and show one |
+| `replaydeck stubs RUN --set 3=JSON --save-as NEW` | Copy a run with a different tool result, labelled as a simulation |
+| `replaydeck fork RUN NEW --at N program.py ...` | Repeat the first N calls, then continue with a live model |
+| `replaydeck canary plant` / `check` | Test whether a model obeys text hidden in a tool result |
+| `replaydeck matrix --model A --model B NAME program.py ...` | Record several models, several times, and compare |
+| `replaydeck gate --against COMMIT` | Fail if recorded behavior changed more than your budget allows |
+| `replaydeck export` / `import` | Move runs as one `.tape` file |
+| `replaydeck redact-check`, `replaydeck doctor` | Look for secrets and damaged runs |
 
 Put replaydeck's own options before the run name. Everything after the program belongs to the program.
 
@@ -138,8 +178,10 @@ and says nothing about what the model would answer today.
   secret. Read a recording before you publish it.
 - **Clocks, random numbers and UUIDs are not frozen.** If one reaches a prompt, replay reports drift.
 - **`--live-tools` is unsafe.** It repeats real side effects, such as sending email.
-- Only OpenAI-style `/chat/completions` and Ollama `/api/chat` calls through a Python `httpx` client are
-  supported. Other model calls raise an error while recording instead of being skipped.
+- **One experiment is one sample.** Repeat a fork or a matrix. A canary that was not repeated does not prove that an
+  agent is safe.
+- Only OpenAI-style `/chat/completions` and `/responses`, Anthropic `/v1/messages` and Ollama `/api/chat` calls
+  through a Python `httpx` or `httpx2` client are supported. Other model calls raise an error while recording instead of being skipped.
 
 The [determinism contract](https://github.com/red1-for-hek/replaydeck/blob/main/docs/adr/ADR-002-determinism-contract.md)
 has the full rules, including streaming, retries and parallel calls.

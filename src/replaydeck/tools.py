@@ -4,14 +4,14 @@ import builtins
 import functools
 import inspect
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, overload
 
 from replaydeck.errors import RecordedToolError, RecordingError
 from replaydeck.hashing import to_json
 from replaydeck.providers.base import parse_json
-from replaydeck.record import Recorder, describe_error
+from replaydeck.record import Recorder, describe_error, expect_recorder
 from replaydeck.replay import Replayer
 from replaydeck.schema import ErrorInfo, ErrorOutcome, Outcome, ToolOutcome
 from replaydeck.session import current_session, inside_tool
@@ -66,15 +66,16 @@ class _ToolCall:
         self._recorded: Outcome | None = None
         self._result: Any = None
         self.live = True
+        record = session.answer("tool", name, request)
+        if record is None:
+            recorder = expect_recorder(session)
+            pending = recorder.begin("tool", name, request)
+            self._finish: Callable[[Outcome], None] = functools.partial(recorder.finish, pending)
+            return
+        self._recorded = record.outcome
+        self.live = isinstance(session, Replayer) and session.live_tools
         if isinstance(session, Replayer):
-            record = session.next_call("tool", name, request)
-            self.live = session.live_tools
-            self._recorded = record.outcome
-            self._finish: Callable[[Outcome], None] = functools.partial(
-                session.check_live_outcome, record
-            )
-        else:
-            self._finish = functools.partial(session.finish, session.begin("tool", name, request))
+            self._finish = functools.partial(session.check_live_outcome, record)
 
     def recorded_result(self) -> Any:
         """Return a fresh copy of the recorded value, or raise the recorded error."""
@@ -119,9 +120,27 @@ def _start(
         else value
         for key, value in bound.arguments.items()
     }
+    return _begin(session, name, arguments)
+
+
+def _begin(session: Recorder | Replayer, name: str, arguments: dict[str, Any]) -> _ToolCall:
     for key, value in arguments.items():
         _require_json(session, value, f"argument {key!r} of tool {name!r}")
     return _ToolCall(session, name, {"arguments": arguments})
+
+
+async def run_dynamic_tool(
+    name: str, arguments: dict[str, Any], function: Callable[[], Awaitable[Any]]
+) -> Any:
+    """Record or replay a tool that is only known by its name, such as one from an MCP server."""
+    session = current_session()
+    if session is None:
+        return await function()
+    call = _begin(session, name, arguments)
+    if not call.live:
+        return call.recorded_result()
+    with call.observe():
+        return call.check_result(await function())
 
 
 def _recreate_error(error: ErrorInfo) -> Exception:

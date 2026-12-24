@@ -1,28 +1,21 @@
 # Roadmap
 
-Only v0.1 exists. Everything below it is a plan and can change.
+Plans can change. The [changelog](https://github.com/red1-for-hek/replaydeck/blob/main/CHANGELOG.md) lists what is
+finished.
 
-## v0.1 (current)
+## v0.2 (current)
 
-- Record, replay and diff for OpenAI-style chat completions and Ollama chat
-- `record`, `replay`, `diff` and `inspect` commands, and a pytest plugin
-- Redaction before writing, and integrity checks
+Crash-safe recording, simulations and forks, canaries, `matrix`, a drift gate with a GitHub Action and SARIF,
+estimated cost, `.tape` bundles, `redact-check`, `doctor`, and support for Anthropic, the OpenAI Responses API and
+MCP tools.
 
-## v0.2
+## Next
 
-- Canary markers: put a marker in untrusted tool output and report where it later appears
-- Counterfactual runs: change one recorded tool result, clearly labelled as a simulation
-- `matrix`: record one task with several models
-- Export bundles for sharing a run
-- GitHub Action with a drift budget and a SARIF report
-- Estimated cost in the diff, using a price file you provide
-
-## v0.3 and later
-
-- Anthropic provider
-- LiteLLM, LangChain and MCP adapters
-- A migration policy for the file format
-- Speed target: 10,000 events in under 5 seconds
+- Speed target: record 10,000 calls in under 5 seconds. Version 0.2 took 5.1 to 5.5 seconds on a small two-core machine
+  (`benchmarks/speed.py`); replay and diff took about 1 second or less.
+- Tests against live services, starting with a local Ollama
+- An automatic test for LiteLLM
+- Your own redaction rules on the command line
 
 ## Not planned
 

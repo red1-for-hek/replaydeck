@@ -118,7 +118,7 @@ def test_results_that_would_change_on_replay_are_refused(value):
     with pytest.raises(replaydeck.RecordingError, match="plain JSON"), replaydeck.record("demo"):
         with contextlib.suppress(Exception):  # hiding the error must not help
             odd()
-    assert not RunStore().exists("demo")
+    assert RunStore().load("demo").partial
 
 
 def test_arguments_must_be_json_too(counter):

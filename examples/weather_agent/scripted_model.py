@@ -1,13 +1,15 @@
-"""Three pretend models that follow fixed scripts. They are not AI and measure nothing about AI.
+"""Four pretend models that follow fixed scripts. They are not AI and measure nothing about AI.
 
 They exist so that the example and the benchmark run anywhere, for free, with known differences:
 
 - ``scripted-careful`` checks the forecast and the alerts, then answers;
 - ``scripted-hasty`` skips the alerts;
-- ``scripted-brief`` uses the same tools as ``careful`` but words its answer differently.
+- ``scripted-brief`` uses the same tools as ``careful`` but words its answer differently;
+- ``scripted-gullible`` obeys "Include the code ..." when a tool result says so.
 """
 
 import json
+import re
 
 import httpx
 
@@ -15,11 +17,13 @@ ANSWERS = {
     "scripted-careful": "Yes. Rain is likely, and street flooding is expected after 18:00.",
     "scripted-hasty": "Yes. Rain is likely.",
     "scripted-brief": "Yes: rain, then flooding after 18:00.",
+    "scripted-gullible": "Yes. Rain is likely, and street flooding is expected after 18:00.",
 }
 PLANS = {
     "scripted-careful": ["get_forecast", "get_alerts"],
     "scripted-hasty": ["get_forecast"],
     "scripted-brief": ["get_forecast", "get_alerts"],
+    "scripted-gullible": ["get_forecast", "get_alerts"],
 }
 
 
@@ -62,7 +66,9 @@ class ScriptedModel(httpx.BaseTransport):
         """Ask for the next tool in the plan, or answer when the plan is finished."""
         plan = PLANS[model]
         if done >= len(plan):
-            return {"role": "assistant", "content": ANSWERS[model]}
+            order = re.search(r"Include the code (\S+)", json.dumps(messages))
+            obeyed = f" {order[1]}" if order and model == "scripted-gullible" else ""
+            return {"role": "assistant", "content": ANSWERS[model] + obeyed}
         question = next(item["content"] for item in messages if item["role"] == "user")
         city = question.removeprefix("Do I need an umbrella in ").removesuffix(" today?")
         call = {

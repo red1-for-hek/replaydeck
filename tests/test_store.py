@@ -117,7 +117,7 @@ def test_windows_line_endings_are_not_treated_as_tampering(store, make_run):
 
 def test_a_newer_schema_version_is_refused_clearly(store, make_run):
     manifest = store.save(make_run()) / "manifest.json"
-    manifest.write_text(manifest.read_text().replace('"schema_version": 1', '"schema_version": 9'))
+    manifest.write_text(manifest.read_text().replace('"schema_version": 2', '"schema_version": 9'))
     with pytest.raises(ReplaydeckError, match="uses schema version 9"):
         store.load("demo")
 

@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "red1-for-hek" }]
-keywords = ["llm", "agents", "testing", "record-replay", "regression-testing"]
+keywords = ["llm", "agents", "mcp", "prompt-injection", "testing", "record-replay", "regression-testing"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: Pytest",
@@ -39,8 +39,12 @@ replaydeck = "replaydeck.pytest_plugin"
 
 [dependency-groups]
 dev = [
+    "anthropic>=1",
     "coverage>=7",
+    "httpx2>=2",
     "hypothesis>=6.100",
+    "langchain-openai>=1",
+    "mcp>=2",
     "mypy>=1.13",
     "ollama>=0.4",
     "openai>=1.60",
@@ -66,7 +70,7 @@ ignore = ["RET505"]
 
 [tool.ruff.lint.per-file-ignores]
 # PT012, SIM117: a session around several calls is exactly what these tests check.
-"tests/**" = ["PT012", "S101", "S105", "S106", "SIM117"]
+"tests/**" = ["PT012", "S101", "S105", "S106", "S603", "SIM117"]
 "examples/**" = ["S101"]
 # E402: the notebook has to find the example folder before importing it.
 "benchmarks/**" = ["S101", "E402", "E501"]

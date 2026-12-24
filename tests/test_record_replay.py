@@ -288,7 +288,7 @@ def test_unsupported_endpoints_stop_the_recording_even_if_ignored():
     with pytest.raises(replaydeck.UnsupportedRequestError), replaydeck.record("demo"):
         with contextlib.suppress(Exception):
             client.embeddings.create(model="m", input="x")
-    assert not RunStore().exists("demo")
+    assert RunStore().load("demo").partial
 
 
 def test_a_failing_program_leaves_the_previous_run_alone():
@@ -388,7 +388,7 @@ def test_parallel_async_calls_are_ordered_by_start_not_by_finish(no_network):
         assert asyncio.run(program()) == recorded == ["answer to first", "answer to second"]
 
 
-def test_a_cancelled_call_is_reported_instead_of_saved():
+def test_a_cancelled_call_is_reported():
     async def never(_request):
         await asyncio.sleep(60)
 

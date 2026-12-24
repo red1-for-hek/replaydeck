@@ -2,6 +2,7 @@
 
 - Status: **Accepted** on 2026-12-23
 - Date: 2026-12-23
+- Amended on 2026-12-23 for v0.2: added "Crash safety / partial tapes"
 
 ## The promise, in one paragraph
 
@@ -32,10 +33,69 @@ silently make a live call during replay. Only one session can be open at a time.
 - Secrets and email addresses are replaced with labels such as `[REDACTED:openai-key]` before hashing
   and writing. A secret split across stream fragments is also caught.
 - Your program receives the original, unredacted response while recording.
-- Unsupported endpoints raise an error, so a run is never silently incomplete. v0.1 supports
-  OpenAI-style `/chat/completions` and Ollama `/api/chat`.
+- Unsupported endpoints raise an error, so a run is never silently incomplete. v0.2 supports
+  OpenAI-style `/chat/completions` and `/responses`, Anthropic `/v1/messages` and Ollama `/api/chat`.
 - Tool arguments and results must be plain JSON data. A tuple, for example, would come back as a list,
   so it is rejected during recording instead of behaving differently on replay.
+
+## Crash safety / partial tapes
+
+A flight recorder is most useful after a crash. v0.1 kept calls in memory until the end and lost them all
+if the program failed. From v0.2 a run is written **while it happens**.
+
+### While recording
+
+1. When recording starts, the run folder and a manifest with `"status": "partial"` are created.
+2. Each call is redacted and added to `calls.jsonl` as soon as it finishes. The number of completed calls in
+   the manifest is then updated.
+3. When the program ends normally, the calls are put in order, the totals and `content_hash` are filled in,
+   and the status becomes `"complete"`.
+
+If the program raises an exception, is interrupted, or makes a call that cannot be recorded, the run stays
+`partial`, with the reason in `stopped_by`. If the process is killed there is no chance to write a reason,
+but the file and the manifest from step 2 are still there. **A partial run is never deleted for you.**
+
+### What a partial tape contains
+
+- Every call that finished. A call still in progress when the process was killed is lost. After an
+  exception, a stream that was open is kept up to its last event and marked `closed`.
+- A half-written last line is ignored. Any other damage is still an `IntegrityError`, and so is a file with
+  fewer calls than the manifest counted.
+- Parallel calls can finish out of order, so a crash can leave a gap. Replay and diff use the calls
+  **before the first gap**. `inspect` lists the others.
+- If a call could not be recorded and the program carried on, nothing after that point is kept, because the
+  order would no longer be true.
+
+### An existing recording is not lost
+
+Recording under a name that already has a *complete* run is only possible with `overwrite`. The new recording
+is then written to `NAME.partial` and replaces the old one only when it is complete. After a crash you have
+both. An existing *partial* run is replaced directly when you ask to overwrite it.
+
+### Replaying a partial tape
+
+The completed calls replay as usual. When the program asks for more than was recorded, or ends, replay raises
+`PartialRunError`, a kind of `DriftError`. It names how many calls were completed and why recording
+stopped. In `fuzzy` mode, a program that ends without asking for more gets a report instead of an error. A test
+can therefore never pass on half a recording without saying so. If your program fails in the same way as it
+did when it was recorded, you see its own error, with a note that the run is partial.
+
+### Comparing a partial tape
+
+The report gives the point where the recording stopped. Calls that only the other run made after that point are
+marked **truncated**, not *unmatched*: we do not know whether the stopped run would have made them.
+`--exit-code` returns 1, because the runs could not be fully compared.
+
+### What this costs
+
+- **Secrets.** Built-in rules and secrets from environment variables are applied before the first write, as
+  before. But a key with no known format, that is not in an environment variable, is only recognised when
+  it is first used in a request header. If a tool returned that same key *earlier*, it is on disk until
+  then. The file is rewritten as soon as the key is recognised. If the process is killed in between, it
+  stays. v0.1 did not have this window. To close it, put the key in an environment variable whose name ends in
+  `API_KEY`, `TOKEN`, `SECRET` or `PASSWORD`, or pass a `Redactor` that knows it.
+- **Power failure.** Data is handed to the operating system after every call, so it survives a crash of the
+  program. It is not forced to the physical disk, so a power failure can lose the last calls.
 
 ## Replay
 
@@ -48,6 +108,7 @@ same way and then hashed.
 | Same kind and name, different content | `DriftError` | Recorded outcome, and the drift is reported |
 | Different kind or tool, or an extra call | `DriftError` | `DriftError`; there is no sensible answer to give |
 | Program ends before using every record | `DriftError` | Reported |
+| Recording is partial, and all its calls were used | `PartialRunError`, a kind of `DriftError` | Reported at the end; `PartialRunError` if the program asks for more |
 | Files do not match their hashes | `IntegrityError`, a kind of `DriftError` | Same |
 
 After the first `DriftError`, every later call in that session fails with the same error, and it is
@@ -91,6 +152,7 @@ The SDK's own waiting time between attempts still happens.
      output differs. Behaviour changed here.
    - **inherited:** the input was already different, so this may only be a consequence.
    - **unmatched:** only one run made this call, so there is no input to compare.
+   - **truncated:** the other run is partial and stopped before this call.
 
    Tool-call ids are random in every run, so they are ignored in this comparison.
 4. Report the first divergence first, as readable text or JSON.
@@ -98,14 +160,14 @@ The SDK's own waiting time between attempts still happens.
 "Origin" says where the recordings part, not why. Models are random, so two recordings of the *same*
 model can differ too. One pair of runs is not proof that a model is better or worse.
 
-Estimated cost arrives in v0.2 with a price file that you provide. Built-in prices would go stale.
+Estimated cost is shown only with a price file that you provide. Built-in prices would go stale.
 
 ## Counterfactuals (v0.2)
 
-You will be able to copy a run, change one recorded tool result, and replay the copy. The copy
-records its source and what changed. This is a **simulation**. Recorded model answers were given to
-the old result, so strict replay is expected to report drift at the next model call. Seeing how a
-model reacts requires a live call from that point.
+You can copy a run, change one recorded tool result, and replay the copy. The copy records its source and what
+changed. This is a **simulation**. Recorded model answers were given to the old result, so strict replay is
+expected to report drift at the next model call. Seeing how a model reacts requires a live call from that point:
+a *fork*. ADR-003 has the rules for both.
 
 ## Limits
 

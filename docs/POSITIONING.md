@@ -6,7 +6,7 @@ row is out of date or unfair, please open an issue and it will be corrected.
 
 ## Name check
 
-`replaydeck` was unregistered on PyPI on that date. GitHub has a few unrelated
+`replaydeck` was unregistered on PyPI on that date, and is now published there. GitHub has a few unrelated
 projects with the same name, for example
 [SYNTAX-DCS/ReplayDeck](https://github.com/SYNTAX-DCS/ReplayDeck) (flight-simulator
 replays) and an OBS Studio instant-replay plugin. They are small and in a
@@ -16,7 +16,7 @@ different field, so the name is usable, but search results will be shared.
 
 | Project | Scope | Storage | Infrastructure | License |
 |---|---|---|---|---|
-| **replaydeck** (v0.1, alpha) | Python library and CLI: record, replay, diff | JSONL and a JSON manifest, meant to be committed | None | Apache-2.0 |
+| **replaydeck** (v0.2, alpha) | Python library and CLI: record, replay, diff, fork, gate | JSONL and a JSON manifest, meant to be committed | None | Apache-2.0 |
 | [AgentTape](https://github.com/MITHRAN-BALACHANDER/AgentTape) (PyPI `agenttape` 0.1.8) | Python record/replay of LLM, tool and HTTP calls; pytest plugin; diff; HTML viewer | YAML cassettes, meant to be committed | None | MIT |
 | [FlightBox](https://github.com/he-yufeng/FlightBox) (PyPI `flightbox`) | Python record, replay, diff and evidence reports for OpenAI, Anthropic and LiteLLM | SQLite file; JSONL export | None | MIT |
 | [agent-flight-recorder](https://github.com/ondraulehla/agent-flight-recorder) (PyPI `flightrec` 0.1.0) | Runs Claude Code tasks N times; reports pass rate, flakiness and cost; diffs tool paths | JSONL traces | E2B sandbox account and a Claude subscription | MIT |
@@ -35,7 +35,7 @@ These ideas were on our original "wedge" list. They are **not** unique to us.
 - **Editing a recorded tool result.** AgentTape supports hand-editing cassettes.
 - **Trying another model.** OrcaReplay can fork a coding-agent run at a chosen step,
   restore the workspace, and compare several models. This is deeper than our
-  planned model comparison.
+  `fork` and `matrix`: we do not restore files, and we need a Python agent you can change.
 - **Finding the first divergence.** agent-flight-recorder aligns two tool paths and reports
   the first step where they differ.
 - **A pytest plugin.** AgentTape has one.
@@ -53,15 +53,13 @@ These ideas were on our original "wedge" list. They are **not** unique to us.
    with the recorded one, in order. A mismatch is raised again when the session ends,
    so an agent's own `try/except` cannot hide it. For contrast, FlightBox's replayer
    serves responses in sequence without comparing requests (read at commit `aeeb8c6`).
-3. **Labelled counterfactuals (v0.2).** Editing a tool result creates a new run that
-   names its source and what was edited, so a simulation cannot pass for a recording.
-4. **Canaries checked on recorded runs (v0.2).** Put a marker in untrusted tool output
-   and report where it later appears, with no evaluation service.
-5. **A drift budget from files alone (v0.2).** A CI gate and SARIF report computed from
-   committed files, with no backend.
-
-Items 3 to 5 are plans, not features. They will be described as available only when
-tests cover them.
+3. **Labelled counterfactuals.** Editing a tool result creates a new run that names its
+   source and what was edited, so a simulation is not mistaken for a recording. After an edit
+   the real model continues, and tools still answer from the recording.
+4. **Canaries placed into a recorded run.** Any recorded tool result can become a prompt-injection
+   test. This is one simple attack. promptfoo has far more of them.
+5. **A drift budget from files alone.** A CI gate and SARIF report computed from
+   committed files, with no backend. It counts origins separately from consequences.
 
 ## When to choose something else
 

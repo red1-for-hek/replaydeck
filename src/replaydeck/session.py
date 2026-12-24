@@ -1,7 +1,7 @@
 """Keeps track of the one recording or replay that is active in this process."""
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 _lock = threading.Lock()
 _active: "Session | None" = None
+_reserved = False
 
 # True while a recorded tool is running. Whatever the tool does belongs to the tool's own
 # record, so calls made inside it are not recorded a second time.
@@ -33,18 +34,28 @@ def current_session() -> "Session | None":
 
 
 @contextmanager
-def activate(session: "Session") -> Iterator[None]:
-    """Make a session active, refusing to nest because the order of calls would be unclear."""
-    global _active
+def activating() -> Iterator["Callable[[Session], None]"]:
+    """Reserve the process for one session, and give back a function that makes it active.
+
+    Reserving comes first so that a second session is refused before it creates any files. Sessions
+    cannot be nested because the order of calls would be unclear.
+    """
+    global _active, _reserved
     with _lock:
-        if _active is not None:
+        if _reserved:
             raise ReplaydeckError("a replaydeck session is already active in this process")
+        _reserved = True
+
+    def activate(session: "Session") -> None:
+        global _active
         _active = session
+
     try:
-        yield
+        yield activate
     finally:
         with _lock:
             _active = None
+            _reserved = False
 
 
 @contextmanager

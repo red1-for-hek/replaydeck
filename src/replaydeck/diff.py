@@ -5,7 +5,8 @@ from its effects, each changed step is marked by comparing its *input* first:
 
 - ``origin``: the same input gave a different output, so behavior changed here;
 - ``inherited``: the input was already different, so this may only be a consequence;
-- ``unmatched``: only one of the runs made this call.
+- ``unmatched``: only one of the runs made this call;
+- ``truncated``: the other run is partial and stopped before this call, so nothing is known.
 """
 
 from collections import Counter
@@ -18,10 +19,20 @@ from pydantic import BaseModel
 
 from replaydeck.hashing import content_hash
 from replaydeck.jsondiff import MISSING, differences, excerpt, printable
+from replaydeck.pricing import Cost, PriceList, estimate_cost, format_cost
 from replaydeck.providers.base import parse_json
-from replaydeck.schema import CallKind, CallRecord, LLMSummary, Run, ToolCall, Usage
+from replaydeck.schema import (
+    CallKind,
+    CallRecord,
+    LLMSummary,
+    Run,
+    RunStatus,
+    ToolCall,
+    Usage,
+    describe_origin,
+)
 
-Cause = Literal["origin", "inherited", "unmatched"]
+Cause = Literal["origin", "inherited", "unmatched", "truncated"]
 Category = Literal[
     "input",
     "tool_sequence",
@@ -40,9 +51,23 @@ Category = Literal[
 
 # The parts of a request that tell the model what to do. Everything else is the model name or a
 # setting, which people change on purpose when they compare runs.
-_INPUT_FIELDS = ("messages", "tools", "tool_choice", "response_format", "format")
+_INPUT_FIELDS = (
+    "messages",
+    "system",  # Anthropic
+    "input",  # OpenAI Responses, as are the next two
+    "instructions",
+    "previous_response_id",
+    "tools",
+    "tool_choice",
+    "response_format",
+    "text",  # OpenAI Responses: the output format
+    "format",
+)
+# Fields that link a tool call to its result, and opaque data that is different in every run.
+_LINK_FIELDS = frozenset({"id", "call_id", "tool_call_id", "tool_use_id"})
+_OPAQUE_FIELDS = frozenset({"signature", "encrypted_content"})
 # These differ between almost any two models, so on their own they are not a divergence.
-_INFORMATIONAL = frozenset({"model", "settings", "tokens"})
+INFORMATIONAL = frozenset({"model", "settings", "tokens"})
 _MAX_LISTED = 5
 
 
@@ -67,37 +92,50 @@ class StepDiff(BaseModel):
 
 
 class RunSide(BaseModel):
-    """Totals for one of the two runs."""
+    """Totals for one of the two runs. A partial run stopped after ``calls`` completed calls."""
 
     run: str
     models: list[str]
     calls: int
     usage: Usage
+    status: RunStatus = "complete"
+    stop_reason: str | None = None
+    derived: str | None = None
+    cost: Cost | None = None
 
 
 class RunDiff(BaseModel):
-    """The full comparison. ``first_divergence`` and ``first_origin`` are indexes in ``steps``."""
+    """The full comparison. ``first_divergence`` and ``first_origin`` are indexes in ``steps``.
 
-    report_version: Literal[1] = 1
+    ``comparable`` is false when a partial run made it impossible to compare every step.
+    """
+
+    report_version: Literal[2] = 2
     a: RunSide
     b: RunSide
     diverged: bool
+    comparable: bool
     first_divergence: int | None
     first_origin: int | None
     categories: dict[str, int]
     steps: list[StepDiff]
 
 
-def diff_runs(a: Run, b: Run) -> RunDiff:
-    """Line up the calls of two runs and classify every difference."""
+def diff_runs(a: Run, b: Run, prices: PriceList | None = None) -> RunDiff:
+    """Line up the calls of two runs and classify every difference.
+
+    With a price list, the report also estimates what each run cost.
+    """
     steps = [_compare(left, right) for left, right in _align(a.calls, b.calls)]
-    diverging = [index for index, step in enumerate(steps) if step.cause]
+    steps = _mark_truncated(steps, a, b)
+    diverging = [index for index, step in enumerate(steps) if step.cause not in (None, "truncated")]
     origins = [index for index, step in enumerate(steps) if step.cause == "origin"]
     categories = Counter(change.category for step in steps for change in step.changes)
     return RunDiff(
-        a=_side(a),
-        b=_side(b),
+        a=_side(a, prices),
+        b=_side(b, prices),
         diverged=bool(diverging),
+        comparable=not (a.partial or b.partial),
         first_divergence=diverging[0] if diverging else None,
         first_origin=origins[0] if origins else None,
         categories=dict(sorted(categories.items())),
@@ -105,11 +143,31 @@ def diff_runs(a: Run, b: Run) -> RunDiff:
     )
 
 
-def _side(run: Run) -> RunSide:
+def _side(run: Run, prices: PriceList | None) -> RunSide:
     manifest = run.manifest
     return RunSide(
-        run=manifest.run, models=manifest.models, calls=manifest.call_count, usage=manifest.usage
+        run=manifest.run,
+        models=manifest.models,
+        calls=manifest.call_count,
+        usage=manifest.usage,
+        status=manifest.status,
+        stop_reason=run.stop_reason if run.partial else None,
+        derived=describe_origin(manifest),
+        cost=estimate_cost(run, prices) if prices else None,
     )
+
+
+def _mark_truncated(steps: list[StepDiff], a: Run, b: Run) -> list[StepDiff]:
+    """Relabel calls at the end that a partial run may simply not have reached."""
+    end = len(steps)
+    if b.partial:
+        while end and steps[end - 1].seq_b is None:
+            end -= 1
+    if a.partial and end == len(steps):
+        while end and steps[end - 1].seq_a is None:
+            end -= 1
+    tail = [step.model_copy(update={"cause": "truncated"}) for step in steps[end:]]
+    return steps[:end] + tail
 
 
 def _align(
@@ -146,7 +204,7 @@ def _compare(a: CallRecord | None, b: CallRecord | None) -> StepDiff:
         return _unmatched(a, b)
     changes = list(_changes(a, b))
     cause: Cause | None = None
-    if any(change.category not in _INFORMATIONAL for change in changes):
+    if any(change.category not in INFORMATIONAL for change in changes):
         cause = "origin" if content_hash(_input(a)) == content_hash(_input(b)) else "inherited"
     return StepDiff(
         seq_a=a.seq, seq_b=b.seq, kind=a.kind, name=a.name, cause=cause, changes=changes
@@ -243,14 +301,19 @@ def _settings(call: CallRecord) -> dict[str, Any]:
 
 
 def _input(call: CallRecord) -> Any:
-    """What a call was given, without details that change from run to run by themselves."""
-    body = call.request.get("body")
-    if call.kind == "tool" or not isinstance(body, dict):
-        return call.request
+    return comparable_input(call.kind, call.request)
+
+
+def comparable_input(kind: CallKind, request: dict[str, Any]) -> Any:
+    """What a call was given, without the model name, settings and details that always vary."""
+    body = request.get("body")
+    if kind == "tool" or not isinstance(body, dict):
+        return request
     found = {key: _without_empty(body[key]) for key in _INPUT_FIELDS if key in body}
-    messages = found.get("messages")
-    if isinstance(messages, list):
-        found["messages"] = _normalise_messages(messages)
+    numbers: dict[str, str] = {}
+    for key in ("messages", "input"):
+        if isinstance(found.get(key), list):
+            found[key] = [_normalise(message, numbers) for message in found[key]]
     return found
 
 
@@ -265,38 +328,29 @@ def _without_empty(value: Any) -> Any:
     return value
 
 
-def _normalise_messages(messages: list[Any]) -> list[Any]:
-    """Replace random tool-call ids with numbers and parse tool arguments."""
-    numbers: dict[str, str] = {}
+def _normalise(value: Any, numbers: dict[str, str]) -> Any:
+    """Replace random ids with numbers and parse tool arguments, anywhere in a conversation.
 
-    def number(identifier: Any) -> str:
-        return numbers.setdefault(str(identifier), f"call-{len(numbers)}")
-
-    result: list[Any] = []
-    for message in messages:
-        if not isinstance(message, dict):
-            result.append(message)
+    The numbers are given in order of appearance, so a result that belongs to a different call
+    still counts as a difference.
+    """
+    if isinstance(value, list):
+        return [_normalise(item, numbers) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result: dict[str, Any] = {}
+    for key, item in value.items():
+        if key in _OPAQUE_FIELDS:
             continue
-        message = dict(message)
-        calls = message.get("tool_calls")
-        if isinstance(calls, list):
-            message["tool_calls"] = [_normalise_call(call, number) for call in calls]
-        if "tool_call_id" in message:
-            message["tool_call_id"] = number(message["tool_call_id"])
-        result.append(message)
+        if key in _LINK_FIELDS and isinstance(item, str):
+            result[key] = numbers.setdefault(item, f"id-{len(numbers)}")
+        elif key == "arguments" and isinstance(item, str):
+            result[key] = parse_json(item)[1]
+        elif key == "input" and value.get("type") == "tool_use":
+            result[key] = item  # what the model wrote, where an "id" is real data
+        else:
+            result[key] = _normalise(item, numbers)
     return result
-
-
-def _normalise_call(call: Any, number: Any) -> Any:
-    if not isinstance(call, dict):
-        return call
-    call = dict(call)
-    if "id" in call:
-        call["id"] = number(call["id"])
-    function = call.get("function")
-    if isinstance(function, dict) and isinstance(function.get("arguments"), str):
-        call["function"] = {**function, "arguments": parse_json(function["arguments"])[1]}
-    return call
 
 
 def render_text(diff: RunDiff) -> str:
@@ -306,6 +360,13 @@ def render_text(diff: RunDiff) -> str:
         f"  models  {_models(diff.a)} -> {_models(diff.b)}",
         f"  calls   {diff.a.calls} -> {diff.b.calls}",
         f"  tokens  {_tokens(diff.a.usage)} -> {_tokens(diff.b.usage)}",
+        *_cost_lines(diff),
+        *(_truncation_point(side) for side in (diff.a, diff.b) if side.status == "partial"),
+        *(
+            f"  NOTE    {side.run} is a {printable(side.derived)[1:-1]}"
+            for side in (diff.a, diff.b)
+            if side.derived
+        ),
         "",
         _verdict(diff),
     ]
@@ -315,7 +376,25 @@ def render_text(diff: RunDiff) -> str:
     return "\n".join(lines)
 
 
+def _cost_lines(diff: RunDiff) -> Iterator[str]:
+    if diff.a.cost is None or diff.b.cost is None:
+        return
+    yield f"  cost    {format_cost(diff.a.cost)} -> {format_cost(diff.b.cost)} (estimate)"
+    for reason in dict.fromkeys([*diff.a.cost.missing, *diff.b.cost.missing]):
+        yield f"          {printable(reason)[1:-1]}"
+
+
+def _truncation_point(side: RunSide) -> str:
+    reason = printable(side.stop_reason)[1:-1]
+    return f"  PARTIAL {side.run} stopped after {side.calls} completed call(s): {reason}"
+
+
 def _verdict(diff: RunDiff) -> str:
+    if diff.first_divergence is None and not diff.comparable:
+        return (
+            "No divergence up to the point where recording stopped. The rest cannot be compared, "
+            "so this does not show that the runs behave the same."
+        )
     if diff.first_divergence is None:
         return "No divergence: both runs behaved the same."
     if diff.first_origin is None:
@@ -338,6 +417,7 @@ def _render_step(index: int, step: StepDiff) -> Iterator[str]:
         "origin": "ORIGIN - same input, different output",
         "inherited": "inherited - input already differed",
         "unmatched": "unmatched - only one run made this call",
+        "truncated": "truncated - the other recording stopped before this",
         None: "same behavior",
     }
     yield f"step {index}  {title}  [{notes[step.cause]}]"

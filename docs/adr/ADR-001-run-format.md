@@ -2,6 +2,7 @@
 
 - Status: **Accepted** on 2026-12-23
 - Date: 2026-12-23
+- Amended on 2026-12-23 for v0.2: runs are written while they happen (schema version 2)
 
 ## Context
 
@@ -50,9 +51,16 @@ not need to understand each provider's format.
 
 `manifest.json` holds `schema_version`, the run name, creation time, the replaydeck version, the
 models used, the number of calls, token totals, redaction counts by rule (never the removed
-values), a fingerprint of the redaction rules, user metadata, and `content_hash`.
+values), a fingerprint of the redaction rules, user metadata, and `content_hash`. Version 2 adds:
 
-A manifest is written last. A run folder without one is incomplete and cannot be replayed.
+| Field | Meaning |
+|---|---|
+| `status` | `complete`, or `partial` while recording and after a crash |
+| `stopped_by` | For a partial run: the error that ended it, if there was time to write it |
+| `derived_from` | For a simulation or a fork: its source, edits and starting point (see ADR-003) |
+
+While a run is being recorded only `call_count` is kept up to date. `content_hash` is `null` until the
+end. When a partial run is loaded, its totals are calculated from the calls that are there.
 
 ### Hashing
 
@@ -69,16 +77,29 @@ run can also recompute its hashes. Git history and code review are the protectio
 ### Safe writes
 
 - Everything passes through redaction before the storage layer sees it.
-- Calls are kept in memory while recording. When the session ends successfully, the run is written
-  to a temporary folder and moved into place. A failed re-recording therefore never damages the
-  existing baseline, and a program that crashes leaves no run behind.
+- Calls are added to `calls.jsonl` as they finish. ADR-002 describes what is left after a crash.
+- Re-recording a complete run is done in a separate folder, `NAME.partial`, which replaces the old run only
+  when the new one is complete. A failed re-recording therefore never damages the existing baseline.
+- The manifest, and a `calls.jsonl` that has to be rewritten, are written to a temporary file and then
+  renamed, so neither can be left half-written.
 - An existing run is not overwritten unless that is requested explicitly.
 
 ### Versions
 
 `schema_version` starts at `1`. A reader refuses versions it does not know, with a clear message.
-Any change that would make an old reader misread a file increases the number. A migration policy
-is planned for v0.3.
+Any change that would make an old reader misread a file increases the number.
+
+| Version | Written by | Change |
+|---|---|---|
+| 1 | 0.1 | First version. Always a complete run. |
+| 2 | 0.2 | Adds `status`, `stopped_by` and `derived_from`. `content_hash` can be `null` in a partial run. |
+
+replaydeck 0.2 reads both and writes version 2. Version 1 files are not changed when they are read.
+
+**Migration policy.** Every release reads all earlier versions, so there is nothing to convert, and committed
+runs do not have to be recorded again. A run that is recorded again gets the current version. The example runs in
+this repository stay in version 1, so our tests notice if reading it ever breaks. If a version ever has to be
+dropped, the release before it will offer a converter and announce it in the changelog.
 
 ## Alternatives considered
 

@@ -50,3 +50,28 @@ jobs:
           uv pip install --python /tmp/clean/bin/python dist/*.whl
           /tmp/clean/bin/replaydeck inspect weather-careful
           /tmp/clean/bin/replaydeck diff weather-careful weather-hasty
+
+  action:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - name: The committed example runs did not change
+        id: gate
+        uses: ./
+      - name: The report exists
+        run: test -s "${{ steps.gate.outputs.sarif }}"
+      - name: Swap one run for another, which must exceed the budget
+        run: |
+          cp .replaydeck/runs/weather-hasty/calls.jsonl .replaydeck/runs/weather-careful/
+          sed 's/"run": "weather-hasty"/"run": "weather-careful"/' \
+            .replaydeck/runs/weather-hasty/manifest.json > .replaydeck/runs/weather-careful/manifest.json
+      - name: The gate notices
+        id: changed
+        continue-on-error: true
+        uses: ./
+      - name: Fail if it did not
+        if: steps.changed.outcome != 'failure'
+        run: exit 1
