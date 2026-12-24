@@ -1,0 +1,55 @@
+name: replaydeck drift gate
+description: Fail a pull request when recorded LLM or agent runs changed their behavior by more than your budget allows.
+branding:
+  icon: git-pull-request
+  color: blue
+
+inputs:
+  against:
+    description: >-
+      Commit to compare the runs with. The default, HEAD^1, is the target branch in a pull_request
+      workflow and needs `fetch-depth: 2` in actions/checkout.
+    default: HEAD^1
+  root:
+    description: Folder with the runs.
+    default: .replaydeck
+  budget:
+    description: Budget file. By default budget.toml in the root folder, if there is one.
+    default: ""
+  prices:
+    description: Price file, needed only for a cost limit.
+    default: ""
+  sarif:
+    description: Where to write the SARIF report.
+    default: replaydeck.sarif
+
+outputs:
+  sarif:
+    description: Path of the SARIF report.
+    value: ${{ inputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+    - name: Compare the recorded runs
+      shell: bash
+      # Inputs are passed as variables, so that their text can never run as shell code.
+      env:
+        AGAINST: ${{ inputs.against }}
+        ROOT: ${{ inputs.root }}
+        BUDGET: ${{ inputs.budget }}
+        PRICES: ${{ inputs.prices }}
+        SARIF: ${{ inputs.sarif }}
+        SOURCE: ${{ github.action_path }}
+      run: |
+        options=(--root "$ROOT" --against "$AGAINST" --sarif "$SARIF")
+        if [ -n "$BUDGET" ]; then options+=(--budget "$BUDGET"); fi
+        if [ -n "$PRICES" ]; then options+=(--prices "$PRICES"); fi
+        summary="$RUNNER_TEMP/replaydeck.md"
+        code=0
+        uvx --python 3.12 --from "$SOURCE" replaydeck gate "${options[@]}" --markdown "$summary" || code=$?
+        if [ -f "$summary" ]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
+        exit "$code"
