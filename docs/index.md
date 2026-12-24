@@ -5,6 +5,7 @@ changed its behavior.
 
 - **[Guide](guide.md)**: set up your agent, record, replay, compare and test.
 - **[Determinism contract](adr/ADR-002-determinism-contract.md)**: exactly what replay promises, and its limits.
+- **[Experiments and gates](adr/ADR-003-experiments-and-gates.md)**: simulations, forks, canaries and budgets.
 - **[Run format](adr/ADR-001-run-format.md)**: what is inside `.replaydeck/`.
 - **[Comparison](POSITIONING.md)**: when another tool is a better choice.
 - **[Roadmap](roadmap.md)**: what is planned but not built.

@@ -24,4 +24,7 @@ Only the latest version receives fixes.
   recompute its hashes.
 - **`replaydeck record` and `replaydeck replay` run your program** with your permissions. Replay is not a
   sandbox: functions without `@replaydeck.tool` run normally.
+- **`fork` and `matrix` call live models** and can cost money. Your program receives answers that nobody has reviewed.
+- **Import only `.tape` files you trust.** Import checks names, sizes and hashes, but a bundle can contain any
+  recorded answer, and replaying it feeds that answer to your program.
 - **`--live-tools` runs tools using recorded model answers.** Never use it with a run you do not trust.

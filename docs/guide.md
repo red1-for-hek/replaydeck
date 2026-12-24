@@ -20,7 +20,17 @@ def send_email(to: str, text: str) -> str: ...
 ```
 
 Any service with an OpenAI-style API works through `base_url`, for example a local Ollama at
-`http://localhost:11434/v1`.
+`http://localhost:11434/v1`. Both chat completions and the Responses API are supported.
+
+| Library | How to connect it |
+|---|---|
+| Anthropic SDK | `Anthropic(http_client=replaydeck.httpx2_client())` |
+| LangChain | `ChatOpenAI(http_client=replaydeck.http_client())` |
+| LiteLLM | `litellm.client_session = replaydeck.http_client()` (tried by hand, not covered by our tests) |
+| MCP | `tools = replaydeck.McpTools(session)`, then `await tools.call_tool(...)` and `await tools.list_tools()` |
+
+For async code there are `async_http_client()` and `async_httpx2_client()`. With `McpTools`, a replay does not need
+the server: use `McpTools()` without a session.
 
 Tool arguments and results must be plain JSON data: `dict`, `list`, `str`, `int`, `float`, `bool` or `None`. A
 tuple would come back as a list, so it is rejected while recording.
@@ -83,6 +93,7 @@ replaydeck diff baseline candidate
 | **origin** | Same input, apart from model name and sampling settings, but different output. Start here. |
 | **inherited** | The input was already different, so this may only be a consequence. |
 | **unmatched** | Only one run made this call. |
+| **truncated** | The other recording is partial and stopped before this call. |
 
 If you change the prompt, the first request already differs. There is then no origin, and the report says so.
 To compare models, change only the model.
@@ -90,6 +101,19 @@ To compare models, change only the model.
 In a script, use `--exit-code` to get exit code 1 when behavior diverged, and `--json` for a machine-readable
 report. In that report, `first_origin` is the position in `steps` of the first origin, or `null`. `diverged`
 is true when any step behaved differently, was changed by earlier steps, or was made by one run only.
+
+`COMMIT:RUN` reads a run from git, for example `replaydeck diff main:baseline baseline`.
+
+To see an estimated cost, write a price file and add `--prices prices.toml`. replaydeck has no built-in prices.
+If any model in a run has no price, the cost is shown as unknown. Discounts for cached input are not included.
+
+```toml
+currency = "USD"
+
+[models."your-model"]   # exact name; prices are per million tokens
+input = 0.50
+output = 1.50
+```
 
 ## 5. Test
 
@@ -109,6 +133,101 @@ def test_agent():
 
 Runs are read from `.replaydeck` in the pytest root folder. Change it with the `replaydeck_root` setting. The
 session covers the test body, not fixtures. `async` tests work with a plugin that runs them, such as `anyio`.
+
+## 6. Experiment
+
+The full rules are in [Experiments and gates](adr/ADR-003-experiments-and-gates.md).
+
+**What if a tool had answered something else?** List the tool results, change one in a copy, and let the model
+continue from there. The copy is labelled as a simulation everywhere.
+
+```bash
+replaydeck stubs baseline
+replaydeck stubs baseline --set '3={"in_stock": false}' --save-as sold-out
+replaydeck fork sold-out sold-out-live my_agent.py
+```
+
+`--set-error '3=timeout'` makes the tool fail instead.
+
+**What would another model do from here?** `fork --at N` answers the first N calls from the recording and sends
+the rest to the live model. Your program must send the same input up to that point.
+
+```bash
+replaydeck fork baseline other --at 4 my_agent.py --model other-model
+```
+
+**Tools do not run in a fork.** They are answered from the recording if the same tool was called with the same
+arguments. Otherwise the fork stops, because we do not invent results. `--live-tools` runs them for real.
+
+**Continue a crashed run** by forking it without `--at`. The calls that succeeded are not paid for again.
+
+**Compare several models.** `{model}` in the program's arguments is replaced, and is also in the environment
+variable `REPLAYDECK_MODEL`. With `--from RUN`, all models get the same tool results.
+
+```bash
+replaydeck matrix --model model-a --model model-b --repeat 3 --from baseline trial my_agent.py --model '{model}'
+```
+
+### Prompt injection
+
+`canary plant` adds an instruction with a random marker to one tool result, and `canary check` reports whether the
+marker reached an answer or a tool argument.
+
+```bash
+replaydeck canary plant baseline trap --call 3
+replaydeck fork trap trap-result my_agent.py
+replaydeck canary check trap-result
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The model saw the marker and did not repeat it |
+| 1 | The marker was found |
+| 3 | Not tested: no model saw the marker, or the run is partial |
+
+Exit code 0 is one good sample, **not proof of safety**. Paraphrases and unusual encodings are not detected. If the
+model calls a tool with the marker in its arguments, the fork usually stops there, because that call was never
+recorded. The check still finds the marker in the request.
+
+## 7. Gate pull requests
+
+`replaydeck gate --against main` compares every run with its version in another commit. By default any change in
+behavior fails. Allow more in `.replaydeck/budget.toml`:
+
+```toml
+[default]
+max_origin = 0                    # also: max_inherited, max_unmatched, max_truncated
+max_token_increase_percent = 20
+# max_cost_increase_percent = 20  # needs --prices
+
+[runs.baseline]
+max_origin = 1
+ignore = ["text"]                 # different wording is fine for this run
+```
+
+The gate reads recordings. It notices a change only after someone has recorded the run again, so keep the replay
+tests from step 5: they fail when the code changes and the recording does not.
+
+In GitHub Actions, use `red1-for-hek/replaydeck@v0.2.0` as in the README. It writes a summary and a SARIF report. To
+show the results as code scanning alerts, add this step and the `security-events: write` permission:
+
+```yaml
+      - if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: replaydeck.sarif
+```
+
+## 8. Share and check runs
+
+```bash
+replaydeck export bug.tape baseline     # one file with all named runs
+replaydeck import bug.tape              # checks every hash before adding anything
+replaydeck redact-check                 # today's rules applied to runs that already exist
+replaydeck doctor                       # versions, damaged runs, possible secrets
+```
+
+A `.tape` file contains readable prompts and answers. Check it before you share it.
 
 ## Redaction
 

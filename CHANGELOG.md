@@ -5,6 +5,20 @@ breaking changes.
 
 ## 0.2.0 - unreleased
 
+### Added
+
+- `stubs`: copy a run with an edited tool result, labelled as a simulation.
+- `fork` and `replaydeck.fork()`: repeat the start of a run and continue with a live model. Also continues a
+  crashed run.
+- `canary plant` and `canary check`: test whether an agent repeats an instruction hidden in a tool result.
+- `matrix`: record one program with several models and compare them.
+- `gate`: a drift budget for two runs or for all runs against another git commit, with JSON, Markdown and SARIF
+  reports, and a GitHub Action.
+- Estimated cost in `diff`, `gate` and `matrix`, from a price file you provide.
+- `export` and `import` of `.tape` bundles; `redact-check` and `doctor`.
+- `diff COMMIT:RUN RUN` reads a run from git.
+- Anthropic Messages and OpenAI Responses APIs, clients for `httpx2`, and `McpTools` for MCP servers.
+
 ### Changed
 
 - **Recording is crash-safe.** Each call is written as soon as it finishes. A program that fails leaves a
