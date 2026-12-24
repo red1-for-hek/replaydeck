@@ -1,10 +1,17 @@
 """The model APIs replaydeck can record."""
 
+from replaydeck.providers.anthropic import Anthropic
 from replaydeck.providers.base import Provider
 from replaydeck.providers.ollama import Ollama
 from replaydeck.providers.openai_compat import OpenAICompat
+from replaydeck.providers.openai_responses import OpenAIResponses
 
-PROVIDERS: tuple[Provider, ...] = (OpenAICompat(), Ollama())
+PROVIDERS: tuple[Provider, ...] = (
+    OpenAICompat(),
+    OpenAIResponses(),
+    Anthropic(),
+    Ollama(),
+)
 
 
 def find_provider(method: str, path: str) -> Provider | None:

@@ -39,7 +39,9 @@ replaydeck = "replaydeck.pytest_plugin"
 
 [dependency-groups]
 dev = [
+    "anthropic>=1",
     "coverage>=7",
+    "httpx2>=2",
     "hypothesis>=6.100",
     "mypy>=1.13",
     "ollama>=0.4",

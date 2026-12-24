@@ -41,7 +41,21 @@ Category = Literal[
 
 # The parts of a request that tell the model what to do. Everything else is the model name or a
 # setting, which people change on purpose when they compare runs.
-_INPUT_FIELDS = ("messages", "tools", "tool_choice", "response_format", "format")
+_INPUT_FIELDS = (
+    "messages",
+    "system",  # Anthropic
+    "input",  # OpenAI Responses, as are the next two
+    "instructions",
+    "previous_response_id",
+    "tools",
+    "tool_choice",
+    "response_format",
+    "text",  # OpenAI Responses: the output format
+    "format",
+)
+# Fields that link a tool call to its result, and opaque data that is different in every run.
+_LINK_FIELDS = frozenset({"id", "call_id", "tool_call_id", "tool_use_id"})
+_OPAQUE_FIELDS = frozenset({"signature", "encrypted_content"})
 # These differ between almost any two models, so on their own they are not a divergence.
 _INFORMATIONAL = frozenset({"model", "settings", "tokens"})
 _MAX_LISTED = 5
@@ -275,9 +289,10 @@ def _input(call: CallRecord) -> Any:
     if call.kind == "tool" or not isinstance(body, dict):
         return call.request
     found = {key: _without_empty(body[key]) for key in _INPUT_FIELDS if key in body}
-    messages = found.get("messages")
-    if isinstance(messages, list):
-        found["messages"] = _normalise_messages(messages)
+    numbers: dict[str, str] = {}
+    for key in ("messages", "input"):
+        if isinstance(found.get(key), list):
+            found[key] = [_normalise(message, numbers) for message in found[key]]
     return found
 
 
@@ -292,38 +307,29 @@ def _without_empty(value: Any) -> Any:
     return value
 
 
-def _normalise_messages(messages: list[Any]) -> list[Any]:
-    """Replace random tool-call ids with numbers and parse tool arguments."""
-    numbers: dict[str, str] = {}
+def _normalise(value: Any, numbers: dict[str, str]) -> Any:
+    """Replace random ids with numbers and parse tool arguments, anywhere in a conversation.
 
-    def number(identifier: Any) -> str:
-        return numbers.setdefault(str(identifier), f"call-{len(numbers)}")
-
-    result: list[Any] = []
-    for message in messages:
-        if not isinstance(message, dict):
-            result.append(message)
+    The numbers are given in order of appearance, so a result that belongs to a different call
+    still counts as a difference.
+    """
+    if isinstance(value, list):
+        return [_normalise(item, numbers) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result: dict[str, Any] = {}
+    for key, item in value.items():
+        if key in _OPAQUE_FIELDS:
             continue
-        message = dict(message)
-        calls = message.get("tool_calls")
-        if isinstance(calls, list):
-            message["tool_calls"] = [_normalise_call(call, number) for call in calls]
-        if "tool_call_id" in message:
-            message["tool_call_id"] = number(message["tool_call_id"])
-        result.append(message)
+        if key in _LINK_FIELDS and isinstance(item, str):
+            result[key] = numbers.setdefault(item, f"id-{len(numbers)}")
+        elif key == "arguments" and isinstance(item, str):
+            result[key] = parse_json(item)[1]
+        elif key == "input" and value.get("type") == "tool_use":
+            result[key] = item  # what the model wrote, where an "id" is real data
+        else:
+            result[key] = _normalise(item, numbers)
     return result
-
-
-def _normalise_call(call: Any, number: Any) -> Any:
-    if not isinstance(call, dict):
-        return call
-    call = dict(call)
-    if "id" in call:
-        call["id"] = number(call["id"])
-    function = call.get("function")
-    if isinstance(function, dict) and isinstance(function.get("arguments"), str):
-        call["function"] = {**function, "arguments": parse_json(function["arguments"])[1]}
-    return call
 
 
 def render_text(diff: RunDiff) -> str:

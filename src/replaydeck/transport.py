@@ -2,10 +2,15 @@
 
 An ``httpx`` client hands every request, including SDK retries, to its transport. Wrapping the
 transport therefore captures what really happened without changing the SDK or the agent.
+
+Some SDKs, such as Anthropic's, use ``httpx2`` instead and refuse objects from ``httpx``. The two
+libraries have the same interface, so the logic is shared: the classes whose names start with
+``Base`` work with either, and ``LIBRARY`` says which one a subclass belongs to. The ``httpx2``
+subclasses are in ``httpx2_transport.py``.
 """
 
 from collections.abc import AsyncIterator, Iterator
-from typing import Any
+from typing import Any, ClassVar, cast
 
 import httpx
 
@@ -29,76 +34,16 @@ _KEPT_HEADERS = ("content-type", "location", "retry-after", "retry-after-ms", "x
 _KEY_HEADERS = ("authorization", "x-api-key", "api-key")
 _STREAM_TYPES = ("text/event-stream", "application/x-ndjson")
 # Local models can take minutes to answer, so the httpx default of 5 seconds is too short.
-_TIMEOUT = httpx.Timeout(600, connect=10)
+TIMEOUT_SECONDS, CONNECT_SECONDS = 600, 10
 
 
-class RecordingTransport(httpx.BaseTransport):
-    """Records or replays while a session is active, and otherwise passes requests through."""
-
-    def __init__(self, inner: httpx.BaseTransport) -> None:
-        self._inner = inner
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        session = current_session()
-        if session is None:
-            return self._inner.handle_request(request)
-        request.read()
-        provider, content = _describe(session, request)
-        if isinstance(session, Replayer):
-            return _respond(session.next_call("llm", provider.name, content), provider, request)
-        call = session.begin("llm", provider.name, content, provider)
-        try:
-            response = self._inner.handle_request(request)
-            if not _is_stream(response):
-                raw = b"".join(_sync_stream(response))
-                response.close()
-                return _finish_response(session, call, response, raw)
-        except Exception as error:
-            session.finish(call, ErrorOutcome(error=describe_error(error)))
-            raise
-        stream = _RecordedStream(session, call, provider, response)
-        return _with_stream(response, stream)
-
-    def close(self) -> None:
-        self._inner.close()
-
-
-class AsyncRecordingTransport(httpx.AsyncBaseTransport):
-    """The same behaviour as ``RecordingTransport`` for asynchronous clients."""
-
-    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
-        self._inner = inner
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        session = current_session()
-        if session is None:
-            return await self._inner.handle_async_request(request)
-        await request.aread()
-        provider, content = _describe(session, request)
-        if isinstance(session, Replayer):
-            return _respond(session.next_call("llm", provider.name, content), provider, request)
-        call = session.begin("llm", provider.name, content, provider)
-        try:
-            response = await self._inner.handle_async_request(request)
-            if not _is_stream(response):
-                raw = b"".join([chunk async for chunk in _async_stream(response)])
-                await response.aclose()
-                return _finish_response(session, call, response, raw)
-        except Exception as error:
-            session.finish(call, ErrorOutcome(error=describe_error(error)))
-            raise
-        stream = _RecordedStream(session, call, provider, response)
-        return _with_stream(response, stream)
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()
-
-
-class _RecordedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
+class BaseRecordedStream:
     """Passes a stream through unchanged and records it once it ends, however it ends."""
 
+    LIBRARY: Any
+
     def __init__(
-        self, session: Recorder, call: PendingCall, provider: Provider, response: httpx.Response
+        self, session: Recorder, call: PendingCall, provider: Provider, response: Any
     ) -> None:
         self._session = session
         self._call = call
@@ -110,7 +55,7 @@ class _RecordedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
 
     def __iter__(self) -> Iterator[bytes]:
         try:
-            for chunk in _sync_stream(self._response):
+            for chunk in _checked(self._response, self.LIBRARY.SyncByteStream):
                 self._received.append(chunk)
                 yield chunk
         except Exception as error:
@@ -120,7 +65,7 @@ class _RecordedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         try:
-            async for chunk in _async_stream(self._response):
+            async for chunk in _checked(self._response, self.LIBRARY.AsyncByteStream):
                 self._received.append(chunk)
                 yield chunk
         except Exception as error:
@@ -141,7 +86,7 @@ class _RecordedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
         if self._finished:
             return
         self._finished = True
-        raw = _decompress(self._response, b"".join(self._received))
+        raw = _decompress(self.LIBRARY, self._response, b"".join(self._received))
         outcome = StreamOutcome(
             status=self._response.status_code,
             headers=_kept_headers(self._response),
@@ -152,10 +97,12 @@ class _RecordedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
         self._session.finish(self._call, outcome)
 
 
-class _ReplayedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
+class BaseReplayedStream:
     """Sends recorded events one at a time, then ends the way the recorded stream ended."""
 
-    def __init__(self, outcome: StreamOutcome, provider: Provider, request: httpx.Request) -> None:
+    LIBRARY: Any
+
+    def __init__(self, outcome: StreamOutcome, provider: Provider, request: Any) -> None:
         self._outcome = outcome
         self._provider = provider
         self._request = request
@@ -164,16 +111,108 @@ class _ReplayedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
         for event in self._outcome.events:
             yield self._provider.encode_event(event)
         if self._outcome.error:
-            raise _http_error(self._outcome.error, self._request)
+            raise _http_error(self.LIBRARY, self._outcome.error, self._request)
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         for chunk in self:
             yield chunk
 
 
-def _describe(
-    session: Recorder | Replayer, request: httpx.Request
-) -> tuple[Provider, dict[str, Any]]:
+class BaseSyncTransport:
+    """Records or replays while a session is active, and otherwise passes requests through."""
+
+    LIBRARY: Any
+    RECORDED_STREAM: ClassVar[type[BaseRecordedStream]]
+    REPLAYED_STREAM: ClassVar[type[BaseReplayedStream]]
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def handle_request(self, request: Any) -> Any:
+        session = current_session()
+        if session is None:
+            return self._inner.handle_request(request)
+        request.read()
+        provider, content = _describe(session, request)
+        if isinstance(session, Replayer):
+            record = session.next_call("llm", provider.name, content)
+            return _respond(self, record, provider, request)
+        call = session.begin("llm", provider.name, content, provider)
+        try:
+            response = self._inner.handle_request(request)
+            if not _is_stream(response):
+                raw = b"".join(_checked(response, self.LIBRARY.SyncByteStream))
+                response.close()
+                return _finish_response(self.LIBRARY, session, call, response, raw)
+        except Exception as error:
+            session.finish(call, ErrorOutcome(error=describe_error(error)))
+            raise
+        stream = self.RECORDED_STREAM(session, call, provider, response)
+        return _with_stream(self.LIBRARY, response, stream)
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+class BaseAsyncTransport:
+    """The same behaviour as ``BaseSyncTransport`` for asynchronous clients."""
+
+    LIBRARY: Any
+    RECORDED_STREAM: ClassVar[type[BaseRecordedStream]]
+    REPLAYED_STREAM: ClassVar[type[BaseReplayedStream]]
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    async def handle_async_request(self, request: Any) -> Any:
+        session = current_session()
+        if session is None:
+            return await self._inner.handle_async_request(request)
+        await request.aread()
+        provider, content = _describe(session, request)
+        if isinstance(session, Replayer):
+            record = session.next_call("llm", provider.name, content)
+            return _respond(self, record, provider, request)
+        call = session.begin("llm", provider.name, content, provider)
+        try:
+            response = await self._inner.handle_async_request(request)
+            if not _is_stream(response):
+                raw = b"".join(
+                    [chunk async for chunk in _checked(response, self.LIBRARY.AsyncByteStream)]
+                )
+                await response.aclose()
+                return _finish_response(self.LIBRARY, session, call, response, raw)
+        except Exception as error:
+            session.finish(call, ErrorOutcome(error=describe_error(error)))
+            raise
+        stream = self.RECORDED_STREAM(session, call, provider, response)
+        return _with_stream(self.LIBRARY, response, stream)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class RecordedStream(BaseRecordedStream, httpx.SyncByteStream, httpx.AsyncByteStream):
+    LIBRARY = httpx
+
+
+class ReplayedStream(BaseReplayedStream, httpx.SyncByteStream, httpx.AsyncByteStream):
+    LIBRARY = httpx
+
+
+class RecordingTransport(BaseSyncTransport, httpx.BaseTransport):
+    LIBRARY = httpx
+    RECORDED_STREAM = RecordedStream
+    REPLAYED_STREAM = ReplayedStream
+
+
+class AsyncRecordingTransport(BaseAsyncTransport, httpx.AsyncBaseTransport):
+    LIBRARY = httpx
+    RECORDED_STREAM = RecordedStream
+    REPLAYED_STREAM = ReplayedStream
+
+
+def _describe(session: Recorder | Replayer, request: Any) -> tuple[Provider, dict[str, Any]]:
     """Identify the provider and extract the part of the request that is recorded."""
     for header in _KEY_HEADERS:
         # A server may repeat the key in an error message, so its exact value is also removed.
@@ -191,62 +230,68 @@ def _describe(
 
 
 def _finish_response(
-    session: Recorder, call: PendingCall, response: httpx.Response, raw: bytes
-) -> httpx.Response:
+    library: Any, session: Recorder, call: PendingCall, response: Any, raw: bytes
+) -> Any:
     """Record a complete response and rebuild it for the program from the original bytes."""
-    text = _decompress(response, raw).decode("utf-8", errors="replace")
+    text = _decompress(library, response, raw).decode("utf-8", errors="replace")
     is_json, body = parse_json(text)
     outcome = HttpOutcome(
         status=response.status_code, headers=_kept_headers(response), body=body, json_body=is_json
     )
     session.finish(call, outcome)
-    return _with_stream(response, httpx.ByteStream(raw))
+    return _with_stream(library, response, library.ByteStream(raw))
 
 
-def _respond(record: CallRecord, provider: Provider, request: httpx.Request) -> httpx.Response:
+def _respond(
+    transport: BaseSyncTransport | BaseAsyncTransport,
+    record: CallRecord,
+    provider: Provider,
+    request: Any,
+) -> Any:
     """Rebuild the recorded response, or raise the recorded connection error."""
     outcome = record.outcome
+    library = transport.LIBRARY
     if isinstance(outcome, StreamOutcome):
-        return httpx.Response(
+        return library.Response(
             outcome.status,
             headers=outcome.headers,
-            stream=_ReplayedStream(outcome, provider, request),
+            stream=transport.REPLAYED_STREAM(outcome, provider, request),
         )
     if isinstance(outcome, HttpOutcome):
         body = (to_json(outcome.body) if outcome.json_body else str(outcome.body)).encode()
-        return httpx.Response(outcome.status, headers=outcome.headers, content=body)
+        return library.Response(outcome.status, headers=outcome.headers, content=body)
     if isinstance(outcome, ErrorOutcome):
-        raise _http_error(outcome.error, request)
+        raise _http_error(library, outcome.error, request)
     raise AssertionError("a model call cannot have a tool result")
 
 
-def _http_error(error: ErrorInfo, request: httpx.Request) -> httpx.TransportError:
-    """Recreate a connection error. Only ``httpx`` transport errors are looked up by name."""
-    kind = getattr(httpx, error.error_type, None)
-    if isinstance(kind, type) and issubclass(kind, httpx.TransportError):
-        return kind(error.message, request=request)
-    return httpx.TransportError(f"{error.error_type}: {error.message}", request=request)
+def _http_error(library: Any, error: ErrorInfo, request: Any) -> Exception:
+    """Recreate a connection error. Only the library's transport errors are looked up by name."""
+    kind = getattr(library, error.error_type, None)
+    if not (isinstance(kind, type) and issubclass(kind, library.TransportError)):
+        kind = library.TransportError
+        return cast(Exception, kind(f"{error.error_type}: {error.message}", request=request))
+    return cast(Exception, kind(error.message, request=request))
 
 
-def _is_stream(response: httpx.Response) -> bool:
-    content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+def _is_stream(response: Any) -> bool:
+    content_type: str = response.headers.get("content-type", "").partition(";")[0].strip().lower()
     return response.status_code < 400 and content_type in _STREAM_TYPES
 
 
-def _kept_headers(response: httpx.Response) -> dict[str, str]:
+def _kept_headers(response: Any) -> dict[str, str]:
     return {name: response.headers[name] for name in _KEPT_HEADERS if name in response.headers}
 
 
-def _decompress(response: httpx.Response, raw: bytes) -> bytes:
+def _decompress(library: Any, response: Any, raw: bytes) -> bytes:
     """Undo gzip or similar, using the same code the client would use."""
-    return httpx.Response(response.status_code, headers=response.headers, content=raw).content
+    copy = library.Response(response.status_code, headers=response.headers, content=raw)
+    return cast(bytes, copy.content)
 
 
-def _with_stream(
-    response: httpx.Response, stream: httpx.SyncByteStream | httpx.AsyncByteStream
-) -> httpx.Response:
+def _with_stream(library: Any, response: Any, stream: Any) -> Any:
     """Copy a response, replacing only where its bytes come from."""
-    return httpx.Response(
+    return library.Response(
         response.status_code,
         headers=response.headers,
         stream=stream,
@@ -254,15 +299,9 @@ def _with_stream(
     )
 
 
-def _sync_stream(response: httpx.Response) -> httpx.SyncByteStream:
-    if not isinstance(response.stream, httpx.SyncByteStream):
-        raise TypeError("the wrapped transport returned an asynchronous stream")
-    return response.stream
-
-
-def _async_stream(response: httpx.Response) -> httpx.AsyncByteStream:
-    if not isinstance(response.stream, httpx.AsyncByteStream):
-        raise TypeError("the wrapped transport returned a synchronous stream")
+def _checked(response: Any, kind: type) -> Any:
+    if not isinstance(response.stream, kind):
+        raise TypeError("a synchronous transport was mixed with an asynchronous one")
     return response.stream
 
 
@@ -292,9 +331,13 @@ def http_client(
     Proxies must be passed explicitly: ``httpx`` ignores proxy environment variables when a
     client has its own transport.
     """
-    _reject_mounts(options)
+    reject_mounts(options)
     inner = transport or httpx.HTTPTransport(verify=verify, proxy=proxy)
-    options = {"timeout": _TIMEOUT, "follow_redirects": True, **options}
+    options = {
+        "timeout": httpx.Timeout(TIMEOUT_SECONDS, connect=CONNECT_SECONDS),
+        "follow_redirects": True,
+        **options,
+    }
     return httpx.Client(transport=RecordingTransport(inner), **options)
 
 
@@ -306,13 +349,17 @@ def async_http_client(
     **options: Any,
 ) -> httpx.AsyncClient:
     """The asynchronous version of :func:`http_client`."""
-    _reject_mounts(options)
+    reject_mounts(options)
     inner = transport or httpx.AsyncHTTPTransport(verify=verify, proxy=proxy)
-    options = {"timeout": _TIMEOUT, "follow_redirects": True, **options}
+    options = {
+        "timeout": httpx.Timeout(TIMEOUT_SECONDS, connect=CONNECT_SECONDS),
+        "follow_redirects": True,
+        **options,
+    }
     return httpx.AsyncClient(transport=AsyncRecordingTransport(inner), **options)
 
 
-def _reject_mounts(options: dict[str, Any]) -> None:
+def reject_mounts(options: dict[str, Any]) -> None:
     """Mounted transports would receive requests directly, without being recorded."""
     if "mounts" in options:
         raise TypeError("'mounts' is not supported because it would bypass recording")

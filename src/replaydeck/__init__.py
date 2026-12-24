@@ -2,6 +2,8 @@
 
 __version__ = "0.1.0"
 
+from typing import TYPE_CHECKING, Any
+
 from replaydeck.errors import (
     DriftError,
     IntegrityError,
@@ -20,6 +22,9 @@ from replaydeck.replay import replay
 from replaydeck.tools import tool
 from replaydeck.transport import async_http_client, async_transport, http_client, transport
 
+if TYPE_CHECKING:
+    from replaydeck.httpx2_transport import async_httpx2_client, httpx2_client
+
 __all__ = [
     "DriftError",
     "IntegrityError",
@@ -34,10 +39,21 @@ __all__ = [
     "UnsafeReplayWarning",
     "UnsupportedRequestError",
     "async_http_client",
+    "async_httpx2_client",
     "async_transport",
     "http_client",
+    "httpx2_client",
     "record",
     "replay",
     "tool",
     "transport",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """Import the ``httpx2`` functions on first use, because that library is optional."""
+    if name in ("httpx2_client", "async_httpx2_client"):
+        from replaydeck import httpx2_transport
+
+        return getattr(httpx2_transport, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
