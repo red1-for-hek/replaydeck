@@ -12,9 +12,9 @@ from typing import Any, Literal
 from replaydeck.errors import DriftError, PartialRunError, ReplaydeckError, UnsafeReplayWarning
 from replaydeck.hashing import outcome_hash, request_hash
 from replaydeck.jsondiff import differences, excerpt
-from replaydeck.record import redact_outcome
+from replaydeck.record import redact_outcome, with_environment_secrets
 from replaydeck.redact import Redactor
-from replaydeck.schema import CallKind, CallRecord, Outcome, Run
+from replaydeck.schema import CallKind, CallRecord, Outcome, Run, describe_origin
 from replaydeck.session import activating
 from replaydeck.store import DEFAULT_ROOT, RunStore
 
@@ -58,7 +58,7 @@ class Replayer:
         """The error that ended this replay, if any."""
         return self._failure
 
-    def next_call(self, kind: CallKind, name: str, request: dict[str, Any]) -> CallRecord:
+    def answer(self, kind: CallKind, name: str, request: dict[str, Any]) -> CallRecord:
         """Match a live call with the next recorded one."""
         with self._lock:
             if self._failure:
@@ -74,7 +74,7 @@ class Replayer:
                 message = f"expected a call to {recorded.name!r}, but the program called {name!r}"
                 self._report("unexpected_call", message, fatal=True)
             if recorded.request_hash != request_hash(name, request):
-                changes = _describe_changes(recorded.request, request)
+                changes = describe_changes(recorded.request, request)
                 self._report("changed_request", f"the request to {name!r} changed:\n{changes}")
             self._position += 1
             return recorded
@@ -83,7 +83,7 @@ class Replayer:
         """Compare what a tool really returned with what was recorded."""
         outcome = redact_outcome(self.redactor, outcome)
         if outcome_hash(outcome) != recorded.outcome_hash:
-            changes = _describe_changes(recorded.outcome.model_dump(), outcome.model_dump())
+            changes = describe_changes(recorded.outcome.model_dump(), outcome.model_dump())
             message = f"the live result of {recorded.name!r} changed:\n{changes}"
             with self._lock:
                 self._report("live_result_changed", message, seq=recorded.seq)
@@ -141,6 +141,8 @@ class Replayer:
             hint = ""
             if self.redactor.fingerprint != self.run.manifest.redaction_fingerprint:
                 hint = "\n(The redaction rules changed since this run was recorded.)"
+            if origin := describe_origin(self.run.manifest):
+                hint += f"\n(This run is not a plain recording: {origin}. See `replaydeck fork`.)"
             run_name = self.run.manifest.run
             self._failure = DriftError(f"run {run_name!r}, call #{seq}: {message}{hint}")
             raise self._failure
@@ -170,9 +172,7 @@ def replay(
             UnsafeReplayWarning,
             stacklevel=3,
         )
-    redactor = redactor or Redactor()
-    redactor.add_environment_secrets()
-    replayer = Replayer(run, redactor, mode, live_tools)
+    replayer = Replayer(run, with_environment_secrets(redactor), mode, live_tools)
     with activating() as activate:
         activate(replayer)
         try:
@@ -188,7 +188,7 @@ def replay(
         replayer.finish()
 
 
-def _describe_changes(recorded: Any, live: Any) -> str:
+def describe_changes(recorded: Any, live: Any) -> str:
     """List the first few differences, one per line."""
     found = list(islice(differences(recorded, live), _MAX_DIFFERENCES + 1))
     lines = []

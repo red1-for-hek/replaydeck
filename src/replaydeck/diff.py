@@ -19,8 +19,18 @@ from pydantic import BaseModel
 
 from replaydeck.hashing import content_hash
 from replaydeck.jsondiff import MISSING, differences, excerpt, printable
+from replaydeck.pricing import Cost, PriceList, estimate_cost, format_cost
 from replaydeck.providers.base import parse_json
-from replaydeck.schema import CallKind, CallRecord, LLMSummary, Run, RunStatus, ToolCall, Usage
+from replaydeck.schema import (
+    CallKind,
+    CallRecord,
+    LLMSummary,
+    Run,
+    RunStatus,
+    ToolCall,
+    Usage,
+    describe_origin,
+)
 
 Cause = Literal["origin", "inherited", "unmatched", "truncated"]
 Category = Literal[
@@ -57,7 +67,7 @@ _INPUT_FIELDS = (
 _LINK_FIELDS = frozenset({"id", "call_id", "tool_call_id", "tool_use_id"})
 _OPAQUE_FIELDS = frozenset({"signature", "encrypted_content"})
 # These differ between almost any two models, so on their own they are not a divergence.
-_INFORMATIONAL = frozenset({"model", "settings", "tokens"})
+INFORMATIONAL = frozenset({"model", "settings", "tokens"})
 _MAX_LISTED = 5
 
 
@@ -90,6 +100,8 @@ class RunSide(BaseModel):
     usage: Usage
     status: RunStatus = "complete"
     stop_reason: str | None = None
+    derived: str | None = None
+    cost: Cost | None = None
 
 
 class RunDiff(BaseModel):
@@ -109,16 +121,19 @@ class RunDiff(BaseModel):
     steps: list[StepDiff]
 
 
-def diff_runs(a: Run, b: Run) -> RunDiff:
-    """Line up the calls of two runs and classify every difference."""
+def diff_runs(a: Run, b: Run, prices: PriceList | None = None) -> RunDiff:
+    """Line up the calls of two runs and classify every difference.
+
+    With a price list, the report also estimates what each run cost.
+    """
     steps = [_compare(left, right) for left, right in _align(a.calls, b.calls)]
     steps = _mark_truncated(steps, a, b)
     diverging = [index for index, step in enumerate(steps) if step.cause not in (None, "truncated")]
     origins = [index for index, step in enumerate(steps) if step.cause == "origin"]
     categories = Counter(change.category for step in steps for change in step.changes)
     return RunDiff(
-        a=_side(a),
-        b=_side(b),
+        a=_side(a, prices),
+        b=_side(b, prices),
         diverged=bool(diverging),
         comparable=not (a.partial or b.partial),
         first_divergence=diverging[0] if diverging else None,
@@ -128,7 +143,7 @@ def diff_runs(a: Run, b: Run) -> RunDiff:
     )
 
 
-def _side(run: Run) -> RunSide:
+def _side(run: Run, prices: PriceList | None) -> RunSide:
     manifest = run.manifest
     return RunSide(
         run=manifest.run,
@@ -137,6 +152,8 @@ def _side(run: Run) -> RunSide:
         usage=manifest.usage,
         status=manifest.status,
         stop_reason=run.stop_reason if run.partial else None,
+        derived=describe_origin(manifest),
+        cost=estimate_cost(run, prices) if prices else None,
     )
 
 
@@ -187,7 +204,7 @@ def _compare(a: CallRecord | None, b: CallRecord | None) -> StepDiff:
         return _unmatched(a, b)
     changes = list(_changes(a, b))
     cause: Cause | None = None
-    if any(change.category not in _INFORMATIONAL for change in changes):
+    if any(change.category not in INFORMATIONAL for change in changes):
         cause = "origin" if content_hash(_input(a)) == content_hash(_input(b)) else "inherited"
     return StepDiff(
         seq_a=a.seq, seq_b=b.seq, kind=a.kind, name=a.name, cause=cause, changes=changes
@@ -284,10 +301,14 @@ def _settings(call: CallRecord) -> dict[str, Any]:
 
 
 def _input(call: CallRecord) -> Any:
-    """What a call was given, without details that change from run to run by themselves."""
-    body = call.request.get("body")
-    if call.kind == "tool" or not isinstance(body, dict):
-        return call.request
+    return comparable_input(call.kind, call.request)
+
+
+def comparable_input(kind: CallKind, request: dict[str, Any]) -> Any:
+    """What a call was given, without the model name, settings and details that always vary."""
+    body = request.get("body")
+    if kind == "tool" or not isinstance(body, dict):
+        return request
     found = {key: _without_empty(body[key]) for key in _INPUT_FIELDS if key in body}
     numbers: dict[str, str] = {}
     for key in ("messages", "input"):
@@ -339,7 +360,13 @@ def render_text(diff: RunDiff) -> str:
         f"  models  {_models(diff.a)} -> {_models(diff.b)}",
         f"  calls   {diff.a.calls} -> {diff.b.calls}",
         f"  tokens  {_tokens(diff.a.usage)} -> {_tokens(diff.b.usage)}",
+        *_cost_lines(diff),
         *(_truncation_point(side) for side in (diff.a, diff.b) if side.status == "partial"),
+        *(
+            f"  NOTE    {side.run} is a {printable(side.derived)[1:-1]}"
+            for side in (diff.a, diff.b)
+            if side.derived
+        ),
         "",
         _verdict(diff),
     ]
@@ -347,6 +374,14 @@ def render_text(diff: RunDiff) -> str:
         if step.changes:
             lines += ["", *_render_step(index, step)]
     return "\n".join(lines)
+
+
+def _cost_lines(diff: RunDiff) -> Iterator[str]:
+    if diff.a.cost is None or diff.b.cost is None:
+        return
+    yield f"  cost    {format_cost(diff.a.cost)} -> {format_cost(diff.b.cost)} (estimate)"
+    for reason in dict.fromkeys([*diff.a.cost.missing, *diff.b.cost.missing]):
+        yield f"          {printable(reason)[1:-1]}"
 
 
 def _truncation_point(side: RunSide) -> str:

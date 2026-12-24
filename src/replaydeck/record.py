@@ -16,6 +16,7 @@ from replaydeck.redact import Redactor
 from replaydeck.schema import (
     CallKind,
     CallRecord,
+    Derivation,
     ErrorInfo,
     ErrorOutcome,
     HttpOutcome,
@@ -41,6 +42,7 @@ class PendingCall:
     name: str
     request: dict[str, Any]
     provider: Provider | None
+    known_secrets: int
     started_at: str = field(default_factory=timestamp)
     started: float = field(default_factory=time.perf_counter)
 
@@ -56,8 +58,10 @@ class Recorder:
         *,
         store: RunStore,
         overwrite: bool = False,
+        derived_from: Derivation | None = None,
     ) -> None:
         self.redactor = redactor
+        self._derived_from = derived_from
         self._metadata: dict[str, str] = redactor.value(dict(metadata))
         self._lock = threading.Lock()
         self._started = 0
@@ -71,6 +75,10 @@ class Recorder:
         self._created_at = timestamp()
         self._writer = RunWriter(store, self._manifest("partial"), overwrite=overwrite)
 
+    def answer(self, kind: CallKind, name: str, request: dict[str, Any]) -> CallRecord | None:
+        """Return a recorded answer to use instead of a live call. A plain recording has none."""
+        return None
+
     def begin(
         self,
         kind: CallKind,
@@ -83,7 +91,9 @@ class Recorder:
             self._remove_new_secrets()
             seq = self._started
             self._started += 1
-            return PendingCall(seq, kind, name, self.redactor.value(request), provider)
+            return PendingCall(
+                seq, kind, name, self.redactor.value(request), provider, self._known_secrets
+            )
 
     def finish(self, call: PendingCall, outcome: Outcome) -> None:
         """Store what the call produced, on disk, before the program continues."""
@@ -93,8 +103,9 @@ class Recorder:
             if self._closed or (self._cut is not None and call.seq >= self._cut):
                 return
             self._remove_new_secrets()
-            # Redacted again because a secret may have been learned while the call was running.
-            request = self.redactor.value(call.request)
+            request = call.request
+            if call.known_secrets != self._known_secrets:
+                request = self.redactor.value(request)  # a secret was learned during the call
             outcome = redact_outcome(self.redactor, outcome)
             record = CallRecord(
                 seq=call.seq,
@@ -108,8 +119,7 @@ class Recorder:
                 started_at=call.started_at,
                 duration_ms=duration_ms,
             )
-            self._calls[call.seq] = record
-            self._write(lambda: self._writer.append(record))
+            self._keep(record)
 
     def track_stream(self, call: PendingCall, close: Callable[[], None]) -> None:
         """Remember an open stream, in case the program never closes it."""
@@ -165,6 +175,7 @@ class Recorder:
             run=self._name,
             status=status,
             stopped_by=_redact_error(self.redactor, stopped_by) if stopped_by else None,
+            derived_from=self._derived_from,
             created_at=self._created_at,
             replaydeck_version=__version__,
             models=[],
@@ -175,6 +186,10 @@ class Recorder:
             redaction_fingerprint=self.redactor.fingerprint,
             content_hash=None,
         )
+
+    def _keep(self, record: CallRecord) -> None:
+        self._calls[record.seq] = record
+        self._write(lambda: self._writer.append(record))
 
     def _write(self, action: Callable[[], None]) -> None:
         """Write to disk. A full disk must not break the program, only the recording."""
@@ -225,12 +240,21 @@ def record(
     kept as a *partial* run. A complete run with the same name is replaced only with ``overwrite``,
     and only once the new one is complete. Also works as a decorator on a normal function.
     """
-    redactor = redactor or Redactor()
-    redactor.add_environment_secrets()
+    redactor = with_environment_secrets(redactor)
+
+    def start() -> Recorder:
+        store = RunStore(root)
+        return Recorder(name, redactor, metadata or {}, store=store, overwrite=overwrite)
+
+    with recording(start) as recorder:
+        yield recorder
+
+
+@contextmanager
+def recording[R: Recorder](start: Callable[[], R]) -> Iterator[R]:
+    """Run one recording session. The recorder is created only when no other session is active."""
     with activating() as activate:
-        recorder = Recorder(
-            name, redactor, metadata or {}, store=RunStore(root), overwrite=overwrite
-        )
+        recorder = start()
         activate(recorder)
         try:
             yield recorder
@@ -238,6 +262,20 @@ def record(
         except BaseException as error:
             recorder.stop(error)
             raise
+
+
+def with_environment_secrets(redactor: Redactor | None) -> Redactor:
+    """The given redactor, or a new one, that also knows the secrets in the environment."""
+    redactor = redactor or Redactor()
+    redactor.add_environment_secrets()
+    return redactor
+
+
+def expect_recorder(session: object) -> Recorder:
+    """Only a recorder can leave a call unanswered; a replay answers or raises."""
+    if not isinstance(session, Recorder):
+        raise AssertionError("a replay must answer every call")
+    return session
 
 
 def redact_outcome(redactor: Redactor, outcome: Outcome) -> Outcome:

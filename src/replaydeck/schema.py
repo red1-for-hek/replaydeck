@@ -128,17 +128,40 @@ class CallRecord(StoredModel):
         return isinstance(outcome, ErrorOutcome)
 
 
+class Edit(StoredModel):
+    """A recorded tool result that was replaced by hand."""
+
+    seq: int = Field(ge=0)
+    tool: str
+    kind: Literal["result", "error", "canary"]
+
+
+class Derivation(StoredModel):
+    """Where a run came from when it is not a plain recording. See ADR-003.
+
+    The first ``forked_at`` calls were copied from ``source`` and the rest was live.
+    """
+
+    source: str
+    source_hash: str | None
+    edits: list[Edit] = Field(default_factory=list)
+    forked_at: int | None = None
+    canary: str | None = None
+
+
 class RunManifest(StoredModel):
     """The summary stored next to the calls.
 
     ``partial`` means that recording has not ended normally. ``stopped_by`` then says why, unless
-    the process was killed before it could. Version 1 files have neither field.
+    the process was killed before it could. Version 1 files have none of the
+    optional fields.
     """
 
     schema_version: int = SCHEMA_VERSION
     run: str
     status: RunStatus = "complete"
     stopped_by: ErrorInfo | None = None
+    derived_from: Derivation | None = None
     created_at: str
     replaydeck_version: str
     models: list[str]
@@ -170,6 +193,18 @@ class Run(StoredModel):
         """Why a partial run ended, in words."""
         error = self.manifest.stopped_by
         return f"{error.error_type}: {error.message}" if error else "the process ended abruptly"
+
+
+def describe_origin(manifest: RunManifest) -> str | None:
+    """Say in words that a run is not a plain recording, or return ``None`` if it is one."""
+    derived = manifest.derived_from
+    if derived is None:
+        return None
+    edits = ", ".join(f"{edit.kind} of call #{edit.seq} ({edit.tool})" for edit in derived.edits)
+    parts = [f"SIMULATION with an edited {edits}"] if edits else []
+    if derived.forked_at is not None:
+        parts.append(f"FORK, live from call #{derived.forked_at}")
+    return f"{'; '.join(parts) or 'copy'}; based on {derived.source!r}"
 
 
 def total_usage(usages: list[Usage]) -> Usage:

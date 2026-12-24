@@ -18,7 +18,7 @@ from replaydeck.errors import UnsupportedRequestError
 from replaydeck.hashing import to_json
 from replaydeck.providers import PROVIDERS, Provider, find_provider
 from replaydeck.providers.base import parse_json
-from replaydeck.record import PendingCall, Recorder, describe_error
+from replaydeck.record import PendingCall, Recorder, describe_error, expect_recorder
 from replaydeck.replay import Replayer
 from replaydeck.schema import (
     CallRecord,
@@ -134,9 +134,10 @@ class BaseSyncTransport:
             return self._inner.handle_request(request)
         request.read()
         provider, content = _describe(session, request)
-        if isinstance(session, Replayer):
-            record = session.next_call("llm", provider.name, content)
+        record = session.answer("llm", provider.name, content)
+        if record is not None:
             return _respond(self, record, provider, request)
+        session = expect_recorder(session)
         call = session.begin("llm", provider.name, content, provider)
         try:
             response = self._inner.handle_request(request)
@@ -170,9 +171,10 @@ class BaseAsyncTransport:
             return await self._inner.handle_async_request(request)
         await request.aread()
         provider, content = _describe(session, request)
-        if isinstance(session, Replayer):
-            record = session.next_call("llm", provider.name, content)
+        record = session.answer("llm", provider.name, content)
+        if record is not None:
             return _respond(self, record, provider, request)
+        session = expect_recorder(session)
         call = session.begin("llm", provider.name, content, provider)
         try:
             response = await self._inner.handle_async_request(request)
