@@ -5,7 +5,8 @@ from its effects, each changed step is marked by comparing its *input* first:
 
 - ``origin``: the same input gave a different output, so behavior changed here;
 - ``inherited``: the input was already different, so this may only be a consequence;
-- ``unmatched``: only one of the runs made this call.
+- ``unmatched``: only one of the runs made this call;
+- ``truncated``: the other run is partial and stopped before this call, so nothing is known.
 """
 
 from collections import Counter
@@ -19,9 +20,9 @@ from pydantic import BaseModel
 from replaydeck.hashing import content_hash
 from replaydeck.jsondiff import MISSING, differences, excerpt, printable
 from replaydeck.providers.base import parse_json
-from replaydeck.schema import CallKind, CallRecord, LLMSummary, Run, ToolCall, Usage
+from replaydeck.schema import CallKind, CallRecord, LLMSummary, Run, RunStatus, ToolCall, Usage
 
-Cause = Literal["origin", "inherited", "unmatched"]
+Cause = Literal["origin", "inherited", "unmatched", "truncated"]
 Category = Literal[
     "input",
     "tool_sequence",
@@ -67,21 +68,27 @@ class StepDiff(BaseModel):
 
 
 class RunSide(BaseModel):
-    """Totals for one of the two runs."""
+    """Totals for one of the two runs. A partial run stopped after ``calls`` completed calls."""
 
     run: str
     models: list[str]
     calls: int
     usage: Usage
+    status: RunStatus = "complete"
+    stop_reason: str | None = None
 
 
 class RunDiff(BaseModel):
-    """The full comparison. ``first_divergence`` and ``first_origin`` are indexes in ``steps``."""
+    """The full comparison. ``first_divergence`` and ``first_origin`` are indexes in ``steps``.
 
-    report_version: Literal[1] = 1
+    ``comparable`` is false when a partial run made it impossible to compare every step.
+    """
+
+    report_version: Literal[2] = 2
     a: RunSide
     b: RunSide
     diverged: bool
+    comparable: bool
     first_divergence: int | None
     first_origin: int | None
     categories: dict[str, int]
@@ -91,13 +98,15 @@ class RunDiff(BaseModel):
 def diff_runs(a: Run, b: Run) -> RunDiff:
     """Line up the calls of two runs and classify every difference."""
     steps = [_compare(left, right) for left, right in _align(a.calls, b.calls)]
-    diverging = [index for index, step in enumerate(steps) if step.cause]
+    steps = _mark_truncated(steps, a, b)
+    diverging = [index for index, step in enumerate(steps) if step.cause not in (None, "truncated")]
     origins = [index for index, step in enumerate(steps) if step.cause == "origin"]
     categories = Counter(change.category for step in steps for change in step.changes)
     return RunDiff(
         a=_side(a),
         b=_side(b),
         diverged=bool(diverging),
+        comparable=not (a.partial or b.partial),
         first_divergence=diverging[0] if diverging else None,
         first_origin=origins[0] if origins else None,
         categories=dict(sorted(categories.items())),
@@ -108,8 +117,26 @@ def diff_runs(a: Run, b: Run) -> RunDiff:
 def _side(run: Run) -> RunSide:
     manifest = run.manifest
     return RunSide(
-        run=manifest.run, models=manifest.models, calls=manifest.call_count, usage=manifest.usage
+        run=manifest.run,
+        models=manifest.models,
+        calls=manifest.call_count,
+        usage=manifest.usage,
+        status=manifest.status,
+        stop_reason=run.stop_reason if run.partial else None,
     )
+
+
+def _mark_truncated(steps: list[StepDiff], a: Run, b: Run) -> list[StepDiff]:
+    """Relabel calls at the end that a partial run may simply not have reached."""
+    end = len(steps)
+    if b.partial:
+        while end and steps[end - 1].seq_b is None:
+            end -= 1
+    if a.partial and end == len(steps):
+        while end and steps[end - 1].seq_a is None:
+            end -= 1
+    tail = [step.model_copy(update={"cause": "truncated"}) for step in steps[end:]]
+    return steps[:end] + tail
 
 
 def _align(
@@ -306,6 +333,7 @@ def render_text(diff: RunDiff) -> str:
         f"  models  {_models(diff.a)} -> {_models(diff.b)}",
         f"  calls   {diff.a.calls} -> {diff.b.calls}",
         f"  tokens  {_tokens(diff.a.usage)} -> {_tokens(diff.b.usage)}",
+        *(_truncation_point(side) for side in (diff.a, diff.b) if side.status == "partial"),
         "",
         _verdict(diff),
     ]
@@ -315,7 +343,17 @@ def render_text(diff: RunDiff) -> str:
     return "\n".join(lines)
 
 
+def _truncation_point(side: RunSide) -> str:
+    reason = printable(side.stop_reason)[1:-1]
+    return f"  PARTIAL {side.run} stopped after {side.calls} completed call(s): {reason}"
+
+
 def _verdict(diff: RunDiff) -> str:
+    if diff.first_divergence is None and not diff.comparable:
+        return (
+            "No divergence up to the point where recording stopped. The rest cannot be compared, "
+            "so this does not show that the runs behave the same."
+        )
     if diff.first_divergence is None:
         return "No divergence: both runs behaved the same."
     if diff.first_origin is None:
@@ -338,6 +376,7 @@ def _render_step(index: int, step: StepDiff) -> Iterator[str]:
         "origin": "ORIGIN - same input, different output",
         "inherited": "inherited - input already differed",
         "unmatched": "unmatched - only one run made this call",
+        "truncated": "truncated - the other recording stopped before this",
         None: "same behavior",
     }
     yield f"step {index}  {title}  [{notes[step.cause]}]"

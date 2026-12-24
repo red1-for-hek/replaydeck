@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -88,14 +89,14 @@ def test_diff_prints_text_or_json_and_can_set_the_exit_code(isolated_project, ca
     ("ending", "code"),
     [("sys.exit(3)", 3), ("sys.exit('stopped')", 1), ("1 / 0", 1)],
 )
-def test_a_failing_program_is_not_saved_and_its_code_is_returned(
+def test_a_failing_program_leaves_a_partial_run_and_its_code_is_returned(
     isolated_project, capsys, ending, code
 ):
     (isolated_project / "agent.py").write_text(f"{AGENT}    {ending}\n")
     assert main(["record", "base", "agent.py"]) == code
     assert "failed with exit code" in capsys.readouterr().err
     assert main(["inspect"]) == 0
-    assert "No runs yet" in capsys.readouterr().out
+    assert capsys.readouterr().out == "base  (partial)\n"
 
 
 def test_a_crash_during_replay_is_not_called_drift(isolated_project, capsys):
@@ -137,6 +138,7 @@ def test_mistakes_get_a_short_message_and_exit_code_2(agent, capsys, arguments, 
     errors = capsys.readouterr().err
     assert message in errors
     assert "Traceback" not in errors
+    assert not (Path(".replaydeck") / "runs").exists()
 
 
 def test_the_command_can_be_started_as_a_module():

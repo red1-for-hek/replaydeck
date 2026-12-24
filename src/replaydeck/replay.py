@@ -9,16 +9,23 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
 
-from replaydeck.errors import DriftError, ReplaydeckError, UnsafeReplayWarning
+from replaydeck.errors import DriftError, PartialRunError, ReplaydeckError, UnsafeReplayWarning
 from replaydeck.hashing import outcome_hash, request_hash
 from replaydeck.jsondiff import differences, excerpt
 from replaydeck.record import redact_outcome
 from replaydeck.redact import Redactor
 from replaydeck.schema import CallKind, CallRecord, Outcome, Run
-from replaydeck.session import activate
+from replaydeck.session import activating
 from replaydeck.store import DEFAULT_ROOT, RunStore
 
 ReplayMode = Literal["strict", "fuzzy"]
+DriftReason = Literal[
+    "changed_request",
+    "unexpected_call",
+    "unused_calls",
+    "live_result_changed",
+    "partial_recording",
+]
 _MAX_DIFFERENCES = 5
 
 
@@ -27,7 +34,7 @@ class Drift:
     """One way in which the program no longer matches the recording."""
 
     seq: int
-    reason: Literal["changed_request", "unexpected_call", "unused_calls", "live_result_changed"]
+    reason: DriftReason
     message: str
 
 
@@ -58,6 +65,8 @@ class Replayer:
                 raise self._failure
             request = self.redactor.value(request)
             if self._position >= len(self.run.calls):
+                if self.run.partial:
+                    self._report_partial(f"there is no recorded answer for {name!r}", fatal=True)
                 message = f"unexpected extra call to {name!r}; the recording has already ended"
                 self._report("unexpected_call", message, fatal=True)
             recorded = self.run.calls[self._position]
@@ -95,12 +104,31 @@ class Replayer:
                 f"the program stopped early: {unused} recorded call(s) were not made, "
                 f"starting with {name!r}",
             )
+        elif self.run.partial:
+            self._report_partial("the rest of the program was not checked")
+
+    def explain(self, error: BaseException) -> None:
+        """Add a note to the program's own error if the recording ended at the same place."""
+        if self.run.partial and self._position == len(self.run.calls):
+            error.add_note(f"replaydeck: {self.describe_partial()}")
+
+    def describe_partial(self) -> str:
+        """Say how far a partial recording goes."""
+        return (
+            f"run {self.run.manifest.run!r} is PARTIAL: recording stopped after "
+            f"{len(self.run.calls)} completed call(s) ({self.run.stop_reason})"
+        )
+
+    def _report_partial(self, consequence: str, *, fatal: bool = False) -> None:
+        message = f"{self.describe_partial()}; {consequence}"
+        self.drifts.append(Drift(self._position, "partial_recording", message))
+        if fatal or self.mode == "strict":
+            self._failure = PartialRunError(message)
+            raise self._failure
 
     def _report(
         self,
-        reason: Literal[
-            "changed_request", "unexpected_call", "unused_calls", "live_result_changed"
-        ],
+        reason: DriftReason,
         message: str,
         *,
         fatal: bool = False,
@@ -130,6 +158,7 @@ def replay(
     """Serve recorded answers to every model and tool call made inside the ``with`` block.
 
     ``mode="fuzzy"`` collects changed requests in ``.drifts`` instead of raising.
+    A partial run replays the calls it has and then raises ``PartialRunError``.
     ``live_tools=True`` is UNSAFE: tools run for real and may repeat their side effects.
     """
     if mode not in ("strict", "fuzzy"):
@@ -144,7 +173,8 @@ def replay(
     redactor = redactor or Redactor()
     redactor.add_environment_secrets()
     replayer = Replayer(run, redactor, mode, live_tools)
-    with activate(replayer):
+    with activating() as activate:
+        activate(replayer)
         try:
             yield replayer
         except (KeyboardInterrupt, GeneratorExit):
@@ -153,6 +183,7 @@ def replay(
             # The program may have caught the drift and failed in some other way because of it.
             if replayer.failure and error is not replayer.failure:
                 raise replayer.failure from error
+            replayer.explain(error)
             raise
         replayer.finish()
 

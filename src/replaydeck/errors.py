@@ -29,6 +29,10 @@ class IntegrityError(DriftError):
     """A recorded file does not match its stored hashes."""
 
 
+class PartialRunError(DriftError):
+    """The recording stopped early, so it cannot answer or confirm anything after that point."""
+
+
 class RecordedToolError(ReplaydeckError):
     """Stands in for a recorded tool exception whose class is not a Python built-in."""
 

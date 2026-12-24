@@ -34,8 +34,12 @@ ignored.
 replaydeck record --meta prompt=v3 baseline my_agent.py --my-own-option
 ```
 
-The run is saved in `.replaydeck/runs/baseline/` when the program succeeds. If it fails, nothing is saved. Add
-`--overwrite` to replace an existing run.
+The run is written to `.replaydeck/runs/baseline/` while the program runs. Add `--overwrite` to replace an
+existing run; a complete run is only replaced once the new one is complete too.
+
+**If the program crashes**, the calls it finished are kept as a *partial* run. `inspect` shows how far it got
+and why it stopped, `replay` serves those calls and then reports that the recording ends, and `diff` shows
+the point after which nothing can be compared. A partial run is never deleted for you.
 
 Read the run, then commit it:
 

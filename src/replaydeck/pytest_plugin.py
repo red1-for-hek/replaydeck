@@ -31,7 +31,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
-    """Open a session around the test body. A test that fails never replaces a recording."""
+    """Open a session around the test body. A test that fails never replaces a complete one."""
     marker = item.get_closest_marker("replaydeck")
     if marker is None:
         return (yield)

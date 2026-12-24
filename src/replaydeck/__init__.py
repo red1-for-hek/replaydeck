@@ -5,6 +5,7 @@ __version__ = "0.1.0"
 from replaydeck.errors import (
     DriftError,
     IntegrityError,
+    PartialRunError,
     RecordedToolError,
     RecordingError,
     ReplaydeckError,
@@ -22,6 +23,7 @@ from replaydeck.transport import async_http_client, async_transport, http_client
 __all__ = [
     "DriftError",
     "IntegrityError",
+    "PartialRunError",
     "RecordedToolError",
     "RecordingError",
     "Redactor",

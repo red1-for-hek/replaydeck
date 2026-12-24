@@ -4,9 +4,11 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+READABLE_VERSIONS = (1, 2)
 
 CallKind = Literal["llm", "tool"]
+RunStatus = Literal["complete", "partial"]
 
 
 class StoredModel(BaseModel):
@@ -127,10 +129,16 @@ class CallRecord(StoredModel):
 
 
 class RunManifest(StoredModel):
-    """The summary stored next to the calls."""
+    """The summary stored next to the calls.
+
+    ``partial`` means that recording has not ended normally. ``stopped_by`` then says why, unless
+    the process was killed before it could. Version 1 files have neither field.
+    """
 
     schema_version: int = SCHEMA_VERSION
     run: str
+    status: RunStatus = "complete"
+    stopped_by: ErrorInfo | None = None
     created_at: str
     replaydeck_version: str
     models: list[str]
@@ -139,11 +147,36 @@ class RunManifest(StoredModel):
     redactions: dict[str, int]
     redaction_fingerprint: str
     metadata: dict[str, str]
-    content_hash: str
+    content_hash: str | None
 
 
 class Run(StoredModel):
-    """A run loaded into memory."""
+    """A run loaded into memory.
+
+    ``after_gap`` is only used for partial runs. It holds calls that finished although an earlier
+    parallel call never did, so their place in the order cannot be relied on.
+    """
 
     manifest: RunManifest
     calls: list[CallRecord]
+    after_gap: list[CallRecord] = Field(default_factory=list)
+
+    @property
+    def partial(self) -> bool:
+        return self.manifest.status == "partial"
+
+    @property
+    def stop_reason(self) -> str:
+        """Why a partial run ended, in words."""
+        error = self.manifest.stopped_by
+        return f"{error.error_type}: {error.message}" if error else "the process ended abruptly"
+
+
+def total_usage(usages: list[Usage]) -> Usage:
+    """Add up token counts. The total stays ``None`` when no call reported any."""
+    inputs = [usage.input_tokens for usage in usages if usage.input_tokens is not None]
+    outputs = [usage.output_tokens for usage in usages if usage.output_tokens is not None]
+    return Usage(
+        input_tokens=sum(inputs) if inputs else None,
+        output_tokens=sum(outputs) if outputs else None,
+    )
