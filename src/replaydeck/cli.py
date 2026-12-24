@@ -1,25 +1,28 @@
 """The ``replaydeck`` command.
 
-Exit codes: 0 success, 1 drift or a requested difference, 2 a usage or file problem. When a
+Exit codes: 0 success, 1 drift, a requested difference or a failed check, 2 a usage or file
+problem, 3 ``canary check`` could not test anything. When a
 recorded or replayed program exits with its own code, that code is returned.
 """
 
 import argparse
 import json
-import runpy
 import sys
-import traceback
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
 from replaydeck import __version__
+from replaydeck.commands import add_commands, parse_metadata
 from replaydeck.diff import diff_runs, render_text
 from replaydeck.errors import DriftError, PartialRunError, ReplaydeckError, UnsafeReplayWarning
+from replaydeck.githistory import load_run
 from replaydeck.jsondiff import printable
+from replaydeck.pricing import load_prices
+from replaydeck.program import ProgramFailedError, parse_program, run_program
 from replaydeck.record import record
 from replaydeck.replay import replay
-from replaydeck.schema import CallRecord, Run
+from replaydeck.schema import CallRecord, Run, describe_origin
 from replaydeck.store import DEFAULT_ROOT, RunStore
 
 
@@ -87,7 +90,7 @@ def _parser() -> argparse.ArgumentParser:
     command = commands.add_parser(
         "diff", parents=[shared], help="show where the behavior of two runs diverged"
     )
-    command.add_argument("a", help="first run, usually the baseline")
+    command.add_argument("a", help="first run, usually the baseline; COMMIT:RUN reads it from git")
     command.add_argument("b", help="second run")
     command.add_argument("--json", action="store_true", help="print the report as JSON")
     command.add_argument(
@@ -95,6 +98,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="return 1 if the runs diverged or could not be fully compared",
     )
+    command.add_argument("--prices", type=Path, metavar="FILE", help="also estimate the cost")
     command.set_defaults(command=_diff)
 
     command = commands.add_parser(
@@ -103,6 +107,7 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("run", nargs="?", help="run to show; leave out to list all runs")
     command.add_argument("--json", action="store_true", help="print the run as JSON")
     command.set_defaults(command=_inspect)
+    add_commands(commands, shared, _add_program)
     return parser
 
 
@@ -117,24 +122,19 @@ def _add_program(command: argparse.ArgumentParser) -> None:
 
 
 def _record(arguments: argparse.Namespace) -> int:
-    metadata: dict[str, str] = {}
-    for item in arguments.meta:
-        key, separator, value = item.partition("=")
-        if not separator or not key:
-            raise ReplaydeckError(f"--meta needs KEY=VALUE, not {item!r}")
-        metadata[key] = value
-    program = _parse_program(arguments.program)
+    metadata = parse_metadata(arguments.meta)
+    program = parse_program(arguments.program)
     with record(
         arguments.run, root=arguments.root, overwrite=arguments.overwrite, metadata=metadata
     ):
-        _run_program(program)
+        run_program(program)
     count = RunStore(arguments.root).load(arguments.run).manifest.call_count
     print(f"replaydeck: recorded {count} call(s) as {arguments.run!r}", file=sys.stderr)
     return 0
 
 
 def _replay(arguments: argparse.Namespace) -> int:
-    program = _parse_program(arguments.program)
+    program = parse_program(arguments.program)
     if arguments.live_tools:
         print(
             "replaydeck: WARNING: --live-tools runs tools for real and repeats their side effects",
@@ -150,7 +150,7 @@ def _replay(arguments: argparse.Namespace) -> int:
         ) as session:
             if session.run.partial:
                 print(f"replaydeck: {session.describe_partial()}", file=sys.stderr)
-            _run_program(program)
+            run_program(program)
     for drift in session.drifts:
         print(f"replaydeck: drift at call #{drift.seq}: {drift.message}", file=sys.stderr)
     count = len(session.run.calls)
@@ -159,8 +159,9 @@ def _replay(arguments: argparse.Namespace) -> int:
 
 
 def _diff(arguments: argparse.Namespace) -> int:
-    store = RunStore(arguments.root)
-    diff = diff_runs(store.load(arguments.a), store.load(arguments.b))
+    prices = load_prices(arguments.prices) if arguments.prices else None
+    a, b = (load_run(name, arguments.root) for name in (arguments.a, arguments.b))
+    diff = diff_runs(a, b, prices)
     print(diff.model_dump_json(indent=2) if arguments.json else render_text(diff))
     return int(arguments.exit_code and (diff.diverged or not diff.comparable))
 
@@ -200,6 +201,8 @@ def _describe_run(run: Run) -> str:
         f"  redactions  {sum(manifest.redactions.values())} {manifest.redactions or ''}".rstrip(),
     ]
     lines += [f"  {_clean(key)}={_clean(value)}" for key, value in manifest.metadata.items()]
+    if origin := describe_origin(manifest):
+        lines[1:1] = [f"  NOTE        {origin}"]
     if run.partial:
         lines[1:1] = partial
     calls = [_describe_call(call) for call in run.calls]
@@ -229,64 +232,6 @@ def _clean(text: str) -> str:
 
 def _shorten(text: str, width: int = 100) -> str:
     return text if len(text) <= width else text[: width - 3] + "..."
-
-
-class ProgramFailedError(ReplaydeckError):
-    """The program did not end successfully. A run being recorded is then partial."""
-
-    def __init__(self, code: int, reason: str = "") -> None:
-        super().__init__(f"the program failed with exit code {code}{reason and f' ({reason})'}")
-        self.code = code
-
-
-def _parse_program(program: list[str]) -> tuple[bool, str, list[str]]:
-    """Return whether it is a module, its name or path, and its arguments.
-
-    This is checked before a session starts, so that a typing mistake does not leave an empty run.
-    """
-    if program and program[0] == "--":
-        program = program[1:]
-    is_module = bool(program) and program[0] == "-m"
-    target, *arguments = program[1:] if is_module else program or [""]
-    if target.startswith("-"):
-        raise ReplaydeckError(f"put replaydeck options such as {target} before the run name")
-    if not target or (not is_module and not Path(target).is_file()):
-        raise ReplaydeckError(f"program not found: {target or '(none given)'}")
-    return is_module, target, arguments
-
-
-def _run_program(program: tuple[bool, str, list[str]]) -> None:
-    """Run a script or module inside this process, as ``python`` would.
-
-    Drift is passed on unchanged, so that the session can report it.
-    """
-    is_module, target, arguments = program
-    old_argv, old_path = sys.argv, list(sys.path)
-    sys.argv = [target, *arguments]
-    sys.path.insert(0, str(Path.cwd() if is_module else Path(target).resolve().parent))
-    try:
-        if is_module:
-            runpy.run_module(target, run_name="__main__", alter_sys=True)
-        else:
-            runpy.run_path(target, run_name="__main__")
-    except SystemExit as error:
-        if code := _exit_code(error):
-            raise ProgramFailedError(code) from error
-    except ReplaydeckError:
-        raise
-    except Exception as error:
-        traceback.print_exc()
-        raise ProgramFailedError(1, f"{type(error).__name__}: {error}") from error
-    finally:
-        sys.argv, sys.path[:] = old_argv, old_path
-
-
-def _exit_code(error: SystemExit) -> int:
-    """Interpret ``sys.exit(...)`` the way Python does: text is printed and means failure."""
-    if error.code is None or isinstance(error.code, int):
-        return error.code or 0
-    print(error.code, file=sys.stderr)
-    return 1
 
 
 if __name__ == "__main__":
